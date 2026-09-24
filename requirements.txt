@@ -1,0 +1,10 @@
+fastapi==0.116.2
+uvicorn[standard]==0.35.0
+python-multipart==0.0.20
+numpy==2.3.3
+soundfile==0.13.1
+PyMuPDF==1.26.4
+rapidocr==3.9.2
+onnxruntime==1.30.0
+faster-whisper==1.2.0
+python-pptx==1.0.2

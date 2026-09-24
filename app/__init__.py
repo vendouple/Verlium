@@ -1,0 +1,1 @@
+"""Lecture Transcript application package."""

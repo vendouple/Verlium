@@ -1,0 +1,40 @@
+{
+  "index_model": "pollinations/deepseek/deepseek-v4.1-flash",
+  "ask_model": "pollinations/deepseek/deepseek-v4.1-flash",
+  "study_model": "pollinations/deepseek/deepseek-v4.1-flash",
+  "apps_model": "pollinations/deepseek/deepseek-v4.1-flash",
+  "apps_reasoning_effort": "",
+  "whisper_model": "medium.en",
+  "transcription_engine": "local",
+  "transcription_api_base_url": "https://gen.pollinations.ai/v1",
+  "transcription_api_model": "scribe",
+  "transcription_api_key": "",
+  "transcription_prompt": "",
+  "transcription_mode": "standard",
+  "language": "auto",
+  "summary_interval_seconds": 30,
+  "embedding_enabled": false,
+  "embedding_base_url": "https://api.openai.com/v1",
+  "embedding_model": "text-embedding-3-small",
+  "embedding_api_key": "",
+  "image_enabled": false,
+  "image_base_url": "",
+  "image_model": "",
+  "image_size": "1024x1024",
+  "image_api_key": "",
+  "last_notebook_id": "5d1200f6-bd31-48da-bada-aa3b6f70502f",
+  "_notebook_embedding_api_keys": {
+    "ec8faf08-125a-42f5-b733-e09fd4291bfd": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0",
+    "5e108f3f-fe32-449e-bf30-a7b9d016371a": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0",
+    "5d1200f6-bd31-48da-bada-aa3b6f70502f": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0"
+  },
+  "_notebook_image_api_keys": {
+    "ec8faf08-125a-42f5-b733-e09fd4291bfd": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0",
+    "5e108f3f-fe32-449e-bf30-a7b9d016371a": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0",
+    "5d1200f6-bd31-48da-bada-aa3b6f70502f": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0"
+  },
+  "_notebook_transcription_api_keys": {
+    "5e108f3f-fe32-449e-bf30-a7b9d016371a": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0",
+    "5d1200f6-bd31-48da-bada-aa3b6f70502f": "sk_ANiQoJ5BA7sGKOXma3JMo96K9G0FBjK0"
+  }
+}

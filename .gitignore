@@ -1,0 +1,6 @@
+/Notebooks
+.cache
+.git
+.playwright-mcp
+.venv
+*.pyc

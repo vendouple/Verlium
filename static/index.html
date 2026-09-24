@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f8" id="themeColorMeta">
+  <title>Verlium Source Notebook</title>
+  <script>
+    (function () {
+      try {
+        var preference = localStorage.getItem("verlium.theme") || localStorage.getItem("verity.theme") || "system";
+        if (!localStorage.getItem("verlium.theme") && localStorage.getItem("verity.theme")) {
+          localStorage.setItem("verlium.theme", preference);
+          localStorage.removeItem("verity.theme");
+        }
+        var dark = preference === "dark" ||
+          (preference === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.dataset.themePreference = preference;
+        var meta = document.getElementById("themeColorMeta");
+        if (meta) meta.setAttribute("content", dark ? "#12151b" : "#f5f6f8");
+      } catch (error) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <button class="brand" id="brandButton" aria-label="Open notebooks"><span class="brand-mark"><i></i><i></i><i></i></span><span><b>Verlium</b><small>source notebook</small></span></button>
+      <div class="notebook-identity" title="Click the title to rename"><span class="eyebrow">Current notebook · click to rename</span><span class="title-edit"><input id="notebookTitle" value="Untitled notebook" maxlength="100" aria-label="Notebook title"><i aria-hidden="true">✎</i></span></div>
+      <div class="top-actions"><button class="capture-target hidden" id="captureTargetButton" title="Open the active recording">Recording</button><span class="status-pill" id="backendStatus"><i></i><span>Checking OpenCode</span></span><button class="icon-button" id="themeButton" aria-label="Theme: system" title="Theme" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button><button class="icon-button" id="notebookDrawerButton" aria-label="Notebooks and new notebook" title="Notebooks" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H10v16H6.5A2.5 2.5 0 0 1 4 17.5Zm8-2.5h5.5A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5H12Z"/></svg></button></div>
+    </header>
+
+    <aside class="sources-panel mobile-panel" data-panel="sources" id="sourcesPanel" aria-label="Sources">
+      <nav class="panel-icon-rail" aria-label="Collapsed Sources"><button type="button" data-rail-expand="sources" title="Expand Sources" aria-label="Expand Sources">›</button><button type="button" id="railAddSourceButton" title="Add source" aria-label="Add source">+</button><button type="button" data-rail-expand="sources" title="Open source library" aria-label="Open source library">▤</button></nav>
+      <div class="side-intro panel-heading"><div><h1>Sources</h1><p>Your notebook's knowledge</p></div><button class="panel-toggle" data-collapse-panel="sources" aria-controls="sourcesPanel" aria-expanded="true" aria-label="Collapse Sources" title="Collapse Sources">&#x2039;</button></div>
+      <details class="side-section" open>
+        <summary><span><i>01</i>Sources</span><b id="sourceTotal">0</b></summary>
+        <div class="section-body source-library-body"><button class="add-source-card" id="addSourceButton"><span class="add-glyph">+</span><span><strong>Add source</strong><small>PDF, notes, images, paths, or web pages</small></span></button><button class="source-all" id="allSourcesButton"><span class="stack-icon">✓</span><span><strong id="sourceSelectionAction">Select all sources</strong><small id="sourceCount">0 selected</small></span></button><div class="source-list" id="sourceList"></div></div>
+      </details>
+      <details class="side-section">
+        <summary><span><i>02</i>Research controls</span><b>⌄</b></summary>
+        <div class="section-body research-body">
+          <label class="toggle-row"><span><strong>Web discovery</strong><small>Search beyond local sources</small></span><input id="webSearchToggle" type="checkbox"><i></i></label>
+          <label class="toggle-row"><span><strong>Show citations</strong><small>Keep evidence links visible</small></span><input id="citationsToggle" type="checkbox" checked><i></i></label>
+          <label class="toggle-row"><span><strong>Image generation for inline Chat</strong><small>Allow supporting graphs, diagrams, and illustrations in Chat</small></span><input id="inlineChatImagesToggle" type="checkbox"><i></i></label>
+          <div class="sub-label"><span>Connected MCPs</span><small id="mcpCount">0 enabled</small></div><div class="mcp-list" id="mcpList"></div>
+          <p class="scope-note">These controls apply only to this notebook. Your OpenCode configuration is never changed.</p>
+        </div>
+      </details>
+      <details class="side-section settings-section">
+        <summary><span><i>03</i>OpenCode settings</span><b>⌄</b></summary>
+        <form class="section-body" id="openCodeSettingsForm">
+          <div class="engine-lock"><span class="open-code-mark">OC</span><span><strong>OpenCode exclusive</strong><small>Your configured providers and MCPs</small></span></div>
+          <div class="model-control"><label for="indexModel">Source indexing</label><select id="indexModel" name="index_model"></select><div class="model-meta" data-model-meta="index_model"></div><button class="image-test" type="button" data-test-model="index_model">Test image input</button></div>
+          <div class="model-control"><label for="askModel">Ask</label><select id="askModel" name="ask_model"></select><div class="model-meta" data-model-meta="ask_model"></div><button class="image-test" type="button" data-test-model="ask_model">Test image input</button></div>
+          <div class="model-control"><label for="studyModel">Summary</label><select id="studyModel" name="study_model"></select><div class="model-meta" data-model-meta="study_model"></div><button class="image-test" type="button" data-test-model="study_model">Test image input</button></div>
+          <div class="model-control"><label for="appsModel">Apps</label><select id="appsModel" name="apps_model"></select><div class="model-meta" data-model-meta="apps_model"></div><label class="reasoning-control hidden" id="appsReasoningControl"><span>Reasoning effort</span><select id="appsReasoningEffort" name="apps_reasoning_effort"></select></label><p class="scope-note">One model and reasoning setting for Study Guide, Practice Quiz, Flashcards, Slides, and Infographic preparation.</p></div>
+          <button class="primary-button full" type="submit">Save OpenCode settings</button>
+        </form>
+      </details>
+      <details class="side-section embedding-section">
+        <summary><span>Semantic search</span><b>Optional</b></summary>
+        <form class="section-body" id="embeddingSettingsForm">
+          <label class="toggle-row"><span><strong>Use embeddings</strong><small>Find related ideas, not only keywords</small></span><input id="embeddingEnabled" type="checkbox"><i></i></label>
+          <p class="scope-note privacy-note">Optional: embedding sends selected source text to the endpoint below. Keep it off for lexical (keyword) retrieval. If unavailable, search falls back to keywords. Chat still uses your configured OpenCode provider.</p>
+          <label class="field"><span>OpenAI-compatible base URL</span><input id="embeddingBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off"></label>
+          <label class="field"><span>Embedding model</span><input id="embeddingModel" placeholder="text-embedding-3-small" autocomplete="off"></label>
+          <label class="field"><span>API key <small>leave blank to keep saved key</small></span><input id="embeddingApiKey" type="password" autocomplete="new-password" placeholder="Not shown after saving"></label>
+          <p class="scope-note" id="embeddingKeyStatus">No saved API key</p>
+          <label class="check-row"><input id="embeddingClearKey" type="checkbox">Remove saved API key</label>
+          <div class="settings-actions"><button class="secondary-button" id="testEmbeddingButton" type="button">Test connection</button><button class="primary-button" type="submit">Save</button></div>
+          <p class="scope-note" id="embeddingTestResult" role="status"></p>
+        </form>
+      </details>
+      <details class="side-section image-settings-section">
+        <summary><span>Image generation</span><b id="imageSettingsStatus">Setup needed</b></summary>
+        <form class="section-body" id="imageSettingsForm">
+          <label class="toggle-row"><span><strong>Enable image generation</strong><small>Used by Infographic and optional inline Chat visuals</small></span><input id="imageEnabled" type="checkbox"><i></i></label>
+          <label class="field"><span>OpenAI-compatible base URL</span><input id="imageBaseUrl" type="url" placeholder="https://provider.example/v1" autocomplete="off"></label>
+          <label class="field"><span>Image model</span><input id="imageModel" placeholder="image-model" autocomplete="off"></label>
+          <label class="field"><span>API key <small>leave blank to keep saved key</small></span><input id="imageApiKey" type="password" autocomplete="new-password" placeholder="Not shown after saving"></label>
+          <p class="scope-note" id="imageKeyStatus">No saved API key</p>
+          <label class="check-row"><input id="imageClearKey" type="checkbox">Remove saved API key</label>
+          <div class="settings-actions"><button class="secondary-button" id="testImageButton" type="button">Test connection</button><button class="primary-button" type="submit">Save</button></div>
+          <p class="scope-note" id="imageTestResult" role="status"></p>
+        </form>
+      </details>
+    </aside>
+
+    <main class="workspace mobile-panel active" data-panel="work">
+      <section class="empty-state" id="emptyState"><div class="empty-orbit"><span></span><span></span><span></span><i>V</i></div><span class="eyebrow">Your sources. Your understanding.</span><h2>A notebook for<br>your next idea.</h2><p>Bring your documents, notes, and websites together. Ask questions, explore connections, and make something useful.</p><button class="primary-button" id="emptyNewButton">Create your first notebook</button></section>
+      <section class="study-workspace hidden" id="notebookView">
+        <div class="workspace-heading"><div><span class="eyebrow" id="workspaceKicker">Think with your sources</span><h2 id="workspaceTitle">Chat</h2></div><span class="save-state" id="saveStatus" role="status">Saved locally</span></div>
+        <div class="workspace-panes" id="workspacePanes">
+          <section class="pane pane-primary" id="primaryPane" data-group-id="left" aria-label="Left tab group"><header class="pane-tabbar"><div class="workspace-tabs" id="workspaceTabList" role="tablist" aria-label="Left tab group"></div><button type="button" class="tab-add" id="addTabButton" aria-haspopup="menu" aria-expanded="false" aria-label="Add tab" title="Add tab">+</button></header><div class="pane-content" id="primaryPaneContent"></div></section>
+          <div class="pane-divider hidden" id="paneDivider" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize tab groups" aria-valuemin="20" aria-valuemax="80" aria-valuenow="55"></div>
+          <section class="pane pane-secondary hidden" id="secondaryPane" data-group-id="right" aria-label="Right tab group"><header class="pane-tabbar"><div class="workspace-tabs" id="secondaryWorkspaceTabList" role="tablist" aria-label="Right tab group"></div></header><div class="pane-content" id="secondaryPaneContent"></div></section>
+          <div class="workspace-drop-overlay hidden" id="workspaceDropOverlay" aria-hidden="true"><div data-drop-side="left">Move to left group</div><div data-drop-side="right">Move to right group</div></div>
+        </div>
+        <div class="view-pool hidden" id="viewPool">
+        <section class="work-view pane-view" data-view="notebook_summary" id="summaryView" role="tabpanel" aria-label="Notebook summary">
+          <div class="guide-toolbar"><div><strong>Notebook summary</strong><small>Selected sources and any current transcript</small></div><button class="ghost-button" id="refreshNotesButton">✦ Refresh summary</button></div>
+          <div class="guide-scroll"><div class="studio-placeholder" id="notesPlaceholder"><span>✦</span><h3>The big picture, in one place</h3><p>Add sources, then refresh to build key points, examples, and evidence-linked explanations. No recording required.</p></div><article class="markdown notes-content" id="notesContent"></article><section class="citations-block" id="citationsBlock"><header><span>Cited evidence</span><b id="citationCount">0</b></header><div class="citation-list" id="citationList"></div></section></div>
+        </section>
+        <section class="work-view pane-view ask-view" data-view="chat" id="chatView" role="tabpanel" aria-label="Chat"><div class="chat-toolbar"><details class="chat-history" id="chatHistory"><summary>Chats <span id="activeChatTitle">New chat</span></summary><div class="chat-list" id="chatList"></div></details><div class="chat-actions"><span class="tab-count" id="questionCount" aria-label="Questions asked">0</span><button id="newChatButton">+ New chat</button><button id="temporaryChatButton" aria-pressed="false" title="Chat without saving conversation history">Temporary</button></div></div><div class="chat-main"><div class="question-thread" id="questionThread" aria-label="Conversation"></div><form class="ask-box" id="askForm"><label class="sr-only" for="questionInput">Ask a question</label><textarea id="questionInput" rows="2" placeholder="Ask a question about your sources..."></textarea><div><button type="button" class="scope-button" id="askScope" aria-haspopup="dialog">0 sources selected</button><button type="submit" aria-label="Send question"><span>Send</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.4 20.2 3c.8-.4 1.7.4 1.3 1.3l-8.4 17.2c-.4.8-1.6.7-1.8-.2l-1.4-6.5-6.5-1.4c-.9-.2-1-1.5-.4-2Z"/><path d="m10 14 5-5"/></svg></button></div><p class="composer-hint">Answers can be imperfect. Check the cited sources.</p></form></div></section>
+        <section class="work-view pane-view transcript-view" data-view="transcript" id="transcriptView" role="tabpanel" aria-label="Transcript">
+          <div class="guide-toolbar"><div><strong>Transcripts</strong><small>Record, read, compare, and clarify every saved transcript</small></div><button class="ghost-button" id="transcriptNewRecordingButton">● New recording</button></div>
+          <div class="guide-scroll transcript-workspace">
+            <section class="transcript-detail" id="transcriptDetail">
+              <div class="session-heading"><div class="editable-session-title"><input id="lectureTitle" value="New Recording" maxlength="100" aria-label="Transcript title"><button id="autoTitleButton" title="Generate title">✦</button></div><div class="lecture-meta"><span id="lectureDate"></span><i></i><span id="lectureDuration">00:00</span><span class="record-status" id="recordStatus">Draft</span></div></div>
+              <div class="record-card"><p id="recordingTarget" class="recording-target hidden"></p><div class="waveform" id="waveform" aria-hidden="true"></div><button class="record-button" id="recordButton"><i></i><span>Start recording</span></button><div class="recording-state hidden" id="recordingBanner"><span class="live-dot"></span><b id="liveTimer">00:00</b><span id="processingLabel" role="status">Listening</span><button id="pauseRecordingButton">Pause</button><button id="stopRecordingButton">Stop</button></div><p class="recording-notice hidden" id="recordingNotice" role="status"></p><div class="finish-state hidden" id="finishBanner"><span>Recording stopped. Finish to add the transcript to Sources.</span><button class="primary-button" id="finishRecordingButton">Finish transcript</button></div></div>
+              <details class="app-settings" open><summary><span>Transcription settings</span><b>⌄</b></summary><form id="transcriptionSettingsForm">
+                <label class="field"><span>Engine</span><select id="transcriptionEngine" name="transcription_engine"><option value="local">Local Whisper (private)</option><option value="api">Transcription API</option></select></label>
+                <div id="localTranscriptionFields"><label class="field"><span>Whisper model</span><select id="whisperSelect" name="whisper_model"></select></label><div class="whisper-state" id="whisperState"></div><div class="model-guide" id="modelGuide"></div></div>
+                <div id="apiTranscriptionFields" class="hidden"><label class="field"><span>API model ID</span><input id="transcriptionApiModel" name="transcription_api_model" list="transcriptionModelSuggestions" placeholder="Your model ID" autocomplete="off" spellcheck="false"></label><datalist id="transcriptionModelSuggestions"><option value="assemblyai/universal-3.5-pro">AssemblyAI Universal-3.5 Pro</option><option value="assemblyai/universal-2">AssemblyAI Universal-2</option></datalist><label class="field hidden" id="transcriptionModeField"><span>Transcription option</span><select id="transcriptionMode" name="transcription_mode"></select><p class="scope-note" id="transcriptionModeNote"></p></label><label class="field"><span>API base URL or transcription endpoint</span><input id="transcriptionApiBaseUrl" name="transcription_api_base_url" type="url" placeholder="https://your-provider.example/v1" autocomplete="off" spellcheck="false"></label><p class="scope-note">Use an OpenAI-compatible /audio/transcriptions endpoint that accepts multipart audio and returns JSON text. Provider/model-specific formats may differ.</p><label class="field"><span>API key <small>optional; leave blank to keep saved key</small></span><input id="transcriptionApiKey" name="transcription_api_key" type="password" autocomplete="new-password" placeholder="Not shown after saving"></label><p class="scope-note" id="transcriptionKeyStatus">No saved API key</p><label class="check-row"><input id="transcriptionClearKey" type="checkbox">Remove saved API key</label><label class="field" id="transcriptionPromptField"><span>Vocabulary prompt <small>optional</small></span><textarea id="transcriptionPrompt" name="transcription_prompt" rows="2" maxlength="2000" placeholder="Names, technical terms, or formatting guidance"></textarea></label></div>
+                <label class="field"><span>Language</span><select id="languageInput" name="language"><option value="auto">Auto detect</option><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="zh">Chinese</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="ar">Arabic</option><option value="hi">Hindi</option><option value="ru">Russian</option></select></label>
+                <p class="scope-note" id="transcriptionPrivacyNote">Local Whisper keeps audio on this computer. Summaries are generated only when you request them.</p>
+                <button class="secondary-button full" type="submit">Save transcription settings</button>
+              </form></details>
+              <div class="clarified-progress hidden" id="clarifiedProgress" role="status" aria-live="polite" aria-atomic="true">
+                <div class="clarified-progress-head"><strong id="clarifiedProgressTitle">Processing transcript…</strong><span id="clarifiedProgressElapsed">0s</span></div>
+                <div class="clarified-progress-track" aria-hidden="true"><i></i></div>
+                <small id="clarifiedProgressDetail">The model is working. This can take a little while for a long transcript.</small>
+              </div>
+              <div class="transcript-tabs" role="tablist" aria-label="Transcript stages"><button class="active" id="rawTranscriptTab" role="tab" aria-selected="true" aria-controls="rawTranscriptPane" data-transcript-tab="raw">Raw Transcript</button><button id="processedTranscriptTab" role="tab" aria-selected="false" aria-controls="processedTranscriptPane" data-transcript-tab="processed">Processed</button><button id="summaryTranscriptTab" role="tab" aria-selected="false" aria-controls="summaryTranscriptPane" data-transcript-tab="summary">Summary</button><span class="transcript-tab-actions"><button class="retranscribe" id="processTranscriptButton" title="Clean and clarify the transcript using selected reference sources">✦ Process transcript</button><button class="retranscribe" id="retranscribeRunButton" title="Transcribe the saved audio again while preserving prior runs">↻ Re-transcribe</button></span></div>
+              <div class="transcript-pane active" id="rawTranscriptPane" role="tabpanel" aria-labelledby="rawTranscriptTab" data-transcript-content="raw"><div class="transcript-intro" id="transcriptIntro"><strong>Ready to record</strong><p>Choose a transcription engine in the settings above, then start recording.</p></div><div class="transcript-stream" id="transcriptStream"></div></div>
+              <div class="transcript-pane" id="processedTranscriptPane" role="tabpanel" aria-labelledby="processedTranscriptTab" data-transcript-content="processed">
+                <div class="clarify-toolbar"><input id="clarifyInstruction" placeholder="Optional: formatting, terminology, or cleanup instructions" aria-label="Processing instruction"><button type="button" class="scope-button" id="processScope" aria-haspopup="dialog">0 reference sources</button><button class="primary-button" id="saveClarifiedButton" disabled>Save changes</button></div>
+                <p class="raw-notice" id="clarifiedNotice">Processing corrects likely transcription errors without changing the preserved raw transcript.</p>
+                <div class="clarified-editor" id="clarifiedEditor"></div>
+              </div>
+              <div class="transcript-pane" id="summaryTranscriptPane" role="tabpanel" aria-labelledby="summaryTranscriptTab" data-transcript-content="summary">
+                <div class="summary-toolbar"><p class="raw-notice">Generate a current summary from this transcript and the notebook's enabled sources.</p><button class="secondary-button" id="generateSessionSummaryButton">✦ Generate summary</button></div>
+                <div class="transcript-intro" id="sessionSummaryPlaceholder"><strong>No summary yet</strong><p>Generate one when the raw or processed transcript is ready.</p></div>
+                <article class="markdown notes-content" id="sessionSummaryContent"></article>
+              </div>
+            </section>
+            <section class="transcript-library" id="transcriptLibrary" aria-label="Transcript library">
+              <header class="transcript-library-heading"><div><strong>Saved transcripts</strong><small>Open to preview · right-click for actions</small></div></header>
+              <label class="transcript-search"><span aria-hidden="true">⌕</span><input id="transcriptSearchInput" type="search" placeholder="Search transcripts" aria-label="Search transcripts"></label>
+              <div class="transcript-list" id="transcriptList"></div>
+            </section>
+          </div>
+        </section>
+        </div>
+      </section>
+    </main>
+
+    <aside class="apps-panel mobile-panel" data-panel="studio" id="studioPanel" aria-label="Apps">
+      <nav class="panel-icon-rail" aria-label="Collapsed Apps"><button type="button" data-rail-expand="studio" title="Expand Apps" aria-label="Expand Apps">‹</button><button type="button" id="railTranscriptButton" title="Open Transcript" aria-label="Open Transcript">T</button><button type="button" data-rail-expand="studio" title="Open Saved materials" aria-label="Open Saved materials">▦</button></nav>
+      <header class="apps-header panel-heading"><div><h2>Apps</h2><p>Build, capture, and study</p></div><button class="panel-toggle" data-collapse-panel="studio" aria-controls="studioPanel" aria-expanded="true" aria-label="Collapse Apps" title="Collapse Apps">&#x203A;</button></header>
+      <div class="studio-launcher">
+        <section class="launcher-group" aria-labelledby="launcherCreateTitle">
+          <h3 id="launcherCreateTitle">Create from sources</h3>
+          <div class="launcher-grid"><button data-artifact-kind="study_guide"><span class="study-app-icon">&#x2637;</span><strong>Study guide</strong><small>Key ideas &amp; worked examples</small></button><button data-artifact-kind="quiz"><span class="study-app-icon">?</span><strong>Practice quiz</strong><small>Test your understanding</small></button><button data-artifact-kind="flashcards"><span class="study-app-icon">&#x25A4;</span><strong>Flashcards</strong><small>Question &amp; answer pairs</small></button><button data-artifact-kind="slide_deck"><span class="study-app-icon">▤</span><strong>Slides</strong><small>Editable deck &amp; PPTX</small></button><button data-artifact-kind="image"><span class="study-app-icon">◇</span><strong>Infographic</strong><small>Source-grounded visual explainer</small></button></div>
+          <p class="launcher-note">Configure a source-grounded material, then save it to this notebook.</p>
+        </section>
+        <section class="launcher-group" aria-labelledby="launcherCaptureTitle">
+          <h3 id="launcherCaptureTitle">Capture &amp; explore</h3>
+          <div class="launcher-grid"><button id="studioRecordButton"><span class="study-app-icon">●</span><strong>Record a lecture</strong><small>Private local or optional API transcription</small></button><div class="coming-app-card"><span class="study-app-icon">✦</span><strong>More apps coming soon</strong><small>To help you on your journey</small></div></div>
+        </section>
+        <details class="saved-materials" id="savedMaterials"><summary><span>Saved materials</span><b id="savedMaterialsCount">0</b></summary><div class="saved-material-list" id="savedMaterialList"></div></details>
+      </div>
+    </aside>
+    <nav class="mobile-nav" aria-label="Notebook panels"><button data-mobile-panel="sources" aria-controls="sourcesPanel">Sources</button><button class="active" data-mobile-panel="work">Chat</button><button data-mobile-panel="studio" aria-controls="studioPanel">Apps</button></nav>
+    <div class="panel-resizer" id="sourcesResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Sources" aria-valuemin="220" aria-valuemax="420" aria-valuenow="280"></div>
+    <div class="panel-resizer" id="studioResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Studio" aria-valuemin="240" aria-valuemax="460" aria-valuenow="320"></div>
+    <button type="button" class="recording-pill hidden" id="recordingPill"><span class="live-dot" aria-hidden="true"></span><b id="pillTimer">00:00</b><span>Return to recording</span></button>
+  </div>
+
+  <div id="popupMenu" class="popup-menu hidden" role="menu"></div>
+
+  <div class="drawer-scrim hidden" id="drawerScrim"></div>
+  <section class="library-drawer hidden" id="libraryDrawer" aria-labelledby="libraryTitle">
+    <header class="library-page-header">
+      <button class="brand library-brand" id="libraryBrandButton" aria-label="Verlium home"><span class="brand-mark"><i></i><i></i><i></i></span><span><b>Verlium</b><small>source notebook</small></span></button>
+      <button class="icon-button" id="closeLibrary" aria-label="Close My Notebooks" title="Close My Notebooks">×</button>
+    </header>
+    <div class="library-page-body">
+      <div class="library-hero"><div><span class="eyebrow">Saved locally</span><h1 id="libraryTitle">My Notebooks</h1><p>Return to a notebook with its chat, transcript, sources, and workspace exactly where you left them.</p></div><button class="primary-button" id="drawerNewButton">+ New notebook</button></div>
+      <label class="drawer-search"><span aria-hidden="true">⌕</span><input id="librarySearch" type="search" placeholder="Search notebooks and transcript topics" aria-label="Search notebooks"></label>
+      <div class="lecture-list" id="lectureList" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <dialog class="modal" id="sourceModal"><form method="dialog" class="modal-card" id="sourceForm"><div class="modal-header"><div><span class="eyebrow">Ground your notebook</span><h2>Add a source</h2></div><button value="cancel">×</button></div><div class="source-type-tabs"><button type="button" class="active" data-source-type="upload">Upload</button><button type="button" data-source-type="path">Local path</button><button type="button" data-source-type="url">Website</button></div><div class="source-type-content active" data-source-content="upload"><label class="drop-zone" id="dropZone"><input id="sourceFile" type="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp" multiple><span class="upload-icon">↑</span><strong>Drop source material here</strong><small>PDF, TXT, MD, PNG, JPG, JPEG, or WebP</small></label><div class="pending-files" id="pendingFiles"></div></div><div class="source-type-content" data-source-content="path"><label class="field"><span>Full local file path</span><input id="sourcePath" placeholder="D:\Documents\source.pdf"></label></div><div class="source-type-content" data-source-content="url"><label class="field"><span>Web address</span><input id="sourceUrl" type="url" placeholder="https://example.com/reference"></label><label class="field"><span>Source name <small>optional</small></span><input id="sourceUrlTitle" placeholder="Reference page"></label></div><div class="modal-footer"><button class="ghost-button" value="cancel">Cancel</button><button class="primary-button" value="default">Add and index</button></div></form></dialog>
+  <dialog class="builder-dialog" id="builderDialog" aria-labelledby="builderDialogTitle"><section class="studio-builder" id="studioBuilder" aria-live="polite"></section></dialog>
+  <dialog class="preview-dialog" id="previewDialog"><div class="preview-card"><header><div><span class="eyebrow">Source preview</span><h2 id="previewTitle">Source</h2></div><button id="closePreview">×</button></header><div class="preview-body"><div class="preview-empty" id="previewEmpty">Loading source…</div><iframe id="pdfViewer" class="hidden" title="PDF source"></iframe><img id="imageViewer" class="hidden" alt="Source preview"><pre id="textViewer" class="hidden"></pre></div></div></dialog>
+  <dialog class="index-dialog" id="indexDialog"><div class="index-card"><header><div><span class="eyebrow">Reusable retrieval index</span><h2 id="indexTitle">Index result</h2></div><button id="closeIndex">×</button></header><div class="index-result" id="indexResult"></div></div></dialog>
+  <dialog class="modal" id="confirmRecordingDialog"><form method="dialog" class="modal-card warning-card"><div class="modal-header"><div><span class="eyebrow">Unfinished recording</span><h2>Replace this stopped take?</h2></div><button value="cancel">×</button></div><p>Starting again before you press Finish will permanently delete the stopped audio and transcript. Pause and Resume do not delete anything.</p><div class="modal-footer"><button class="ghost-button" value="cancel">Keep stopped take</button><button class="danger-button" id="replaceRecordingButton" value="default">Delete and start again</button></div></form></dialog>
+  <dialog class="modal" id="actionDialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogMessage">
+    <form class="modal-card action-dialog-card" id="actionDialogForm" novalidate>
+      <div class="modal-header"><div><span class="eyebrow" id="actionDialogEyebrow">Confirm action</span><h2 id="actionDialogTitle">Continue?</h2></div><button type="button" data-action-dialog-cancel aria-label="Close">×</button></div>
+      <p id="actionDialogMessage"></p>
+      <label class="field action-dialog-field hidden" id="actionDialogField"><span id="actionDialogLabel">Name</span><input id="actionDialogInput" autocomplete="off" maxlength="120"><small id="actionDialogError" class="field-error" role="alert"></small></label>
+      <div class="modal-footer"><button class="ghost-button" type="button" data-action-dialog-cancel id="actionDialogCancel">Cancel</button><button class="primary-button" type="submit" id="actionDialogConfirm">Continue</button></div>
+    </form>
+  </dialog>
+  <dialog class="modal" id="scopeDialog" aria-labelledby="scopeDialogTitle"><form method="dialog" class="modal-card scope-dialog-card" id="scopeDialogForm"><div class="modal-header"><div><span class="eyebrow" id="scopeDialogKicker">Question context</span><h2 id="scopeDialogTitle">Choose sources</h2></div><button value="cancel" aria-label="Close">×</button></div><p id="scopeDialogDescription">Select the exact documents and transcript runs used by the next question. Viewing a transcript does not select it.</p><div class="scope-actions"><button type="button" class="text-button" id="scopeSelectAll">Select all ready</button><button type="button" class="text-button" id="scopeClearAll">Clear</button></div><div class="scope-picker" id="scopePicker"></div><div class="modal-footer"><button class="ghost-button" value="cancel">Cancel</button><button class="primary-button" value="default">Use selection</button></div></form></dialog>
+  <dialog class="evidence-dialog" id="evidenceDialog" aria-labelledby="evidenceTitle"><aside class="evidence-card"><header><div><span class="eyebrow">Source evidence</span><h2 id="evidenceTitle">Evidence</h2></div><button id="closeEvidence" aria-label="Close evidence">×</button></header><div class="evidence-body" id="evidenceBody"></div><footer><button class="secondary-button" id="openEvidenceSource">Open source</button></footer></aside></dialog>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>
