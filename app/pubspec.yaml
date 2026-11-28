@@ -106,3 +106,8 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# Patched copy for Android Gradle Plugin 9 (see third_party/flutter_inappwebview_android/VERLIUM_PATCH.md).
+dependency_overrides:
+  flutter_inappwebview_android:
+    path: third_party/flutter_inappwebview_android

@@ -47,6 +47,10 @@ endfunction()
 
 # Flutter library and tool build rules.
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
+# flutter_inappwebview_windows still includes <experimental/coroutine>, which MSVC 14.5x (Visual Studio 2026)
+# turns into a hard error. Silence it for every target, plugins included, until the plugin moves to C++20.
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
 # Application build; see runner/CMakeLists.txt.
