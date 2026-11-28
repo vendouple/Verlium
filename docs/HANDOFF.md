@@ -1,54 +1,130 @@
 # Verlium: agent handoff
 
 Read this first, then `README.md` for running the project. Verlium is a FastAPI + Oracle server (`server/`)
-and a Flutter app for Windows and Android (`app/`). The user is a university student. The goal is to turn
-Verlium from a NotebookLM clone into a study companion: chat built for working through problem sets, plus
-one planner for every course's deadlines, with reminders.
+and a Flutter app for Windows and Android (`app/`). The user is a university student at Beijing Institute
+of Technology.
+
+## The goal
+
+Turn Verlium from a NotebookLM clone into a study companion that keeps the user's courses, assignments and
+reminders in one app, so they don't have to track everything in their head. It stays a native app on
+Windows and Android.
+
+## The plan
+
+### 1. Planner (to-do list and calendar)
+
+- One to-do list and calendar across all courses, with each item tagged by course.
+- A capture inbox: paste text, drop a PDF or screenshot, or share from another app. The AI pulls out tasks
+  and dates, and the user confirms before anything is saved.
+- Big assignments can be broken into subtasks spread across the days before the deadline.
+- The academic calendar comes in from the school's PDF or a calendar link.
+- Exam dates get a countdown and a revision schedule.
+
+### 2. Chat actions
+
+- The AI can add a task, a calendar event, a source or a note from inside the chat.
+- Every change appears as a card the user can Accept, Edit or Dismiss.
+- It also offers things on its own, for example "the midterm is on the 28th — add it?". Declined offers
+  don't come back.
+
+### 3. Background companion
+
+- On Windows the app sits in the system tray, can start with Windows, sends notifications and has a
+  quick-capture hotkey.
+- Android gets push notifications and a "share to Verlium" entry.
+- The server schedules the reminders, so they fire even with the app closed.
+- Planned reminders: a morning brief, deadline nudges timed by how much work is left, and weak-area reviews.
+- Quiet hours and a daily cap keep it from getting annoying.
+
+### 4. Chat for problem sets
+
+- **Side threads**: select part of an answer, ask about it in a panel beside the chat, and the main chat
+  doesn't move.
+- **Problem set mode**: new concepts come first, then one card per question. Each question is generated
+  separately, so none get cut short. Solutions start hidden, and the user reveals a hint, then the next
+  step, then the full solution.
+
+### 5. Mistake log
+
+Where the user got stuck is saved and turned into flashcards and spaced reviews.
+
+### 6. Multiple subjects
+
+- Each course is its own notebook, and the planner covers all of them.
+- The AI can look things up in another course's notebook, for example Algebra while working in Calculus.
+- A home chat sees every course, for questions like "what's due this week?".
+
+### 7. Later
+
+- A formula sheet per course, exam mode with past papers, and a "what's new versus high school" primer.
+- Sync from the school's apps.
+
+## Build order
+
+1. Planner: tasks, calendar, capture inbox
+2. Chat actions with approval cards
+3. Tray, notifications, morning brief
+4. Side threads and problem set mode
+5. Mistake log and weak-area reviews
+6. Cross-course lookup and home chat
+7. Course extras, then the Yanhe/Lexue and DingTalk calendar connectors
+
+## Decisions made
+
+- **Go-ahead**: given. Start with step 1, the planner.
+- **School app addresses** (confirmed by the user): `https://aita.yanhekt.cn/` (new Yanhe Ketang),
+  `https://www.yanhekt.cn/` (old Yanhe Ketang) and `lexue.bit.edu.cn` (old Lexue, Moodle).
+- **Android notifications**: keep the default, ntfy self-hosted on the VPS. It keeps everything on the
+  user's own server and needs the ntfy app installed on the phone; Firebase is not used.
 
 ## Deployment: the backend runs on a VPS, not on the user's device
 
-The user has a VPS in place. Treat this as the architecture for all new work:
+The user has a VPS in place. Treat this as the architecture for all new work.
 
-- **Server (`server/`)**:
-  - Runs 24/7 on the VPS behind Caddy (HTTPS, `infra/Caddyfile`) as a systemd service
-    (`infra/verlium.service`, uvicorn on 127.0.0.1:8000).
-  - The database is Oracle Autonomous DB. Its network allow-list must include the VPS's public IP
-    (`docs/SETUP.md` step 1).
-  - On an Oracle Always Free VM, `infra/keepalive.sh` runs from cron so the VM isn't reclaimed.
-  - The `infra/` files were written for the Oracle Cloud A1 VM the docs planned. If the VPS is something
-    else, ask the user for the provider, OS and domain, then adjust paths and user names.
-  - `docs/SETUP.md` §4 still calls production "a later phase, to be added". Update it to match the real
-    VPS setup.
-- **Apps (`app/`)**: Windows and Android are thin clients. They store only the server URL and API token
-  (Connect screen) and never run the backend. Everything below must work with the app closed or offline.
-- **What this means for the roadmap**:
-  - Background work lives on the VPS: calendar feed sync (`planner.feed_loop()`), reminder scheduling,
-    the daily brief and job processing (`worker.py`). Never on a device.
-  - Notifications are pushed from the VPS to devices: ntfy (can be self-hosted on the same VPS) or
-    Firebase. The Windows tray app can also keep a connection open, but the server stays the source of
-    truth for when reminders fire.
-  - Time zones: the VPS clock is UTC and not the user's local time. Store times as UTC (the planner
-    already does) and have the app send its local time with offset (`now`). Save the user's IANA time zone
-    in `app_settings`, so the server can schedule "8 am daily brief" and quiet hours without an app open.
-  - The capture inbox uploads files (PDFs, screenshots) from the device to the VPS. Caddy allows up to
-    210 MB per request.
-  - School sync connectors (step 7) run from the VPS. Requests to school systems such as Lexue/Yanhe or
-    DingTalk will come from the VPS's IP, which the school may block or treat as suspicious, especially if
-    the VPS is outside China. Plan for the device to sign in and hand the session to the server, or for
-    the device to fetch and upload. Test from the VPS before building.
-  - Security: the API is internet-facing and protected only by `VERLIUM_API_TOKEN`
-    (`server/verlium/security.py`). Keep the token long and random, keep HTTPS, and don't add endpoints
-    that skip `require_token`.
-- **Deploying an update**:
-  1. SSH to the VPS and run `git pull` in `/opt/verlium`.
-  2. In `server/`, run `.venv/bin/pip install -e .` (the planner adds `icalendar` and
-     `recurring-ical-events`).
-  3. Run `.venv/bin/python -m verlium.migrate`. It applies the v4 planner tables and is safe to re-run.
-  4. Run `sudo systemctl restart verlium`.
+**Server (`server/`)**
+- Runs 24/7 on the VPS behind Caddy (HTTPS, `infra/Caddyfile`) as a systemd service
+  (`infra/verlium.service`, uvicorn on 127.0.0.1:8000).
+- The database is Oracle Autonomous DB. Its network allow-list must include the VPS's public IP
+  (`docs/SETUP.md` step 1).
+- On an Oracle Always Free VM, `infra/keepalive.sh` runs from cron so the VM isn't reclaimed.
+- The `infra/` files were written for the Oracle Cloud A1 VM the docs planned. If the VPS is something
+  else, ask the user for the provider, OS and domain, then adjust paths and user names.
+- `docs/SETUP.md` §4 still calls production "a later phase, to be added". Update it to match the real VPS
+  setup.
+
+**Apps (`app/`)**
+- Windows and Android are thin clients. They store only the server URL and API token (Connect screen) and
+  never run the backend. Everything below must work with the app closed or offline.
+
+**What this means for the roadmap**
+- Background work lives on the VPS: calendar feed sync (`planner.feed_loop()`), reminder scheduling, the
+  morning brief and job processing (`worker.py`). Never on a device.
+- Notifications are pushed from the VPS to devices through ntfy, which can run on the same VPS behind
+  Caddy. The Windows tray app can also keep a connection open, but the server stays the source of truth
+  for when reminders fire.
+- Time zones: the VPS clock is UTC and not the user's local time. Store times as UTC (the planner already
+  does) and have the app send its local time with offset (`now`). Save the user's IANA time zone in
+  `app_settings`, so the server can schedule "8 am morning brief" and quiet hours without an app open.
+- The capture inbox uploads files (PDFs, screenshots) from the device to the VPS. Caddy allows up to
+  210 MB per request.
+- School sync connectors (step 7) run from the VPS. Requests to the school's systems will come from the
+  VPS's IP, which the school may block or treat as suspicious, especially if the VPS is outside China.
+  Plan for the device to sign in and hand the session to the server, or for the device to fetch and
+  upload. Test from the VPS before building.
+- Security: the API is internet-facing and protected only by `VERLIUM_API_TOKEN`
+  (`server/verlium/security.py`). Keep the token long and random, keep HTTPS, and don't add endpoints that
+  skip `require_token`.
+
+**Deploying an update**
+1. SSH to the VPS and run `git pull` in `/opt/verlium`.
+2. In `server/`, run `.venv/bin/pip install -e .` (the planner adds `icalendar` and `recurring-ical-events`).
+3. Run `.venv/bin/python -m verlium.migrate`. It applies the v4 planner tables and is safe to re-run.
+4. Run `sudo systemctl restart verlium`.
 
 ## Status
 
-Planner phase (step 1) has started on the server only. Not run against a database, not committed.
+Planner (step 1) has started on the server only. Not run against a database.
 
 | File | State |
 | --- | --- |
@@ -103,95 +179,61 @@ Planner phase (step 1) has started on the server only. Not run against a databas
    - Patterns to copy: `lib/api/api.dart`, `lib/api/models.dart` (`_dt` helper), `lib/screens/memory_screen.dart`,
      theme tokens via `context.v` and `vText()`.
 
-## Full roadmap (agreed with the user)
+## Implementation notes for later steps
 
-1. **Planner** (tasks, calendar, capture inbox): above.
-2. **Chat actions**: the model can call tools (add task or event, add source, save note, read the planner).
-   Every change appears as an Accept / Edit / Dismiss card. Per-tool "always allow" in settings. Declined
-   offers are not repeated. Models without tool calling fall back to a structured block the app renders
-   as the same card.
-3. **Background companion**:
-   - Windows: tray icon, start with Windows, native notifications, global quick-capture hotkey.
-   - Android: push notifications (ntfy or Firebase, user hasn't chosen), "share to Verlium", optional widget.
-   - Server: schedules all reminders (daily brief, deadline nudges scaled by effort, weak-area reviews),
-     with quiet hours and a daily cap.
-4. **Chat for problem sets**:
-   - Side threads: select text in an answer, ask in a side panel anchored to it, and the main chat
-     doesn't scroll. Extend the existing thread and branch code in `routers/chat.py` with a parent
-     thread and anchor.
-   - Problem set mode: a concepts section, then one card per question, each generated separately so it
-     isn't truncated. Solutions are hidden, with progressive hint → next step → full solution, an
-     outline rail, and "check my work".
-5. **Mistake log** feeding flashcards, quizzes and spaced weak-area reviews.
-6. **Cross-course**: the chat can search another notebook's sources; a home chat sees all courses.
-7. **Later**: formula sheet, exam mode with past papers, high-school → university "bridge" primer, and sync
-   connectors.
+- **Chat actions (2)**: the chat has no tool calling today (`server/verlium/routers/chat.py`, `rag.py`). Add
+  tools for adding a task or event, adding a source, saving a note and reading the planner. Reading needs
+  no approval; every change does, with a per-tool "always allow" setting. Models without tool calling fall
+  back to a structured block the app renders as the same card, the way charts already work.
+- **Side threads (4)**: extend the existing thread and branch code in `routers/chat.py` (`branch_thread`)
+  with a parent thread and an anchor (message id + quoted text) instead of copying the whole chat. The
+  side thread's context is the quoted passage, its problem and its own history. Desktop: a right-hand
+  panel; Android: a bottom sheet.
+- **Problem set mode (4)**: a planner call splits the request into concepts and questions; each question is
+  generated by its own job through `worker.py`. Add "check my work" (typed or photographed attempt → first
+  wrong line) and an outline rail.
+- **Mistake log (5)**: save hints revealed and wrong steps; feed the existing Studio flashcard and quiz
+  generators and the weak-area reminders.
 
-## Chat visual style (new requirement, applies to step 4 and the chat in general)
+## School apps: what research found (for step 7)
 
-The user strongly prefers how ChatGPT presents explanations over Claude and Gemini, and wants it
-replicated. Reference screenshots are in `docs/ui/chat-style-refs/` (01–05). Five more were shared but not
-saved: the flow diagram, "Question 1 / Given", two "Step 1: Solve Ly = b" shots and the L-multipliers
-legend card. Ask the user to add them as 06–10. From all ten screenshots of a ChatGPT answer on LU
-factorization, the patterns are:
+| App | Automatic sync? |
+| --- | --- |
+| Yanhe Ketang / Lexue | Probably. Homework, submission status and class times are reachable through endpoints the school never published, using the user's own login. It could break whenever the site updates. |
+| DingTalk | Calendar only, through its built-in CalDAV sync. Messages and class-group homework would need an admin. |
+| ClassIn | No. Its API is for institutions only, so use the capture inbox instead (share or screenshot). |
 
-- **Document-like structure**: big section headings ("Part 1 — Revision and new concepts"), numbered
-  subheadings ("3. New concept: …"), short plain sentences between blocks, and an overview table at the
-  top (e.g. "Questions | What you need to do").
-- **Revision before new material**: a "High-school revision" section links to prior knowledge, then each
-  "New concept" is labelled as such.
-- **Maths**: display equations centred on their own lines, with lots of vertical space. One step per line.
-  Each intermediate result is boxed (`\boxed{y_1 = 9}`). Matrices are written out with `\underbrace`
-  labels (A, x, b). A key formula is boxed as a takeaway ("Every question uses these two equations").
-- **Visual cards** (the most important ask):
-  - Side-by-side rounded cards comparing two concepts, e.g. Lower vs Upper triangular matrix.
-  - Each card has a matrix drawn as a grid of rounded cells with brackets. Highlighted cells are tinted
-    (green for L, blue for U), zero cells are grey, and a caption sits below.
-  - A forward vs back substitution card pair with a coloured arrow (down green, up blue) beside the matrix
-    and the variable order (y₁ → y₂ → y₃).
-  - A matrix card with a colour legend: dots with labels such as "Multipliers from Gaussian elimination"
-    and "Diagonal entries are set to 1".
-- **Flow diagram**: a vertical stack of rounded boxes joined by ↓ arrows (Original problem → Factorize A →
-  Step 1 → Step 2 → Final answer). Key steps are tinted green or blue, each with a title, an equation and
-  a one-line caption.
-- **Worked questions**: "Question 1" heading, a "Given:" block, then "Step 1: Solve Ly = b". The steps
-  convert the matrix to equations, solve row by row with substitutions written out, and box each result.
+Details:
 
-Implementation hints:
-
-- The app already renders LaTeX (`flutter_math_fork`), charts (`widgets/chart_view.dart`), HTML widgets
-  (`widgets/html_widget_view.dart`) and rich blocks (`widgets/rich_content.dart`). The system prompt in
-  `server/verlium/rag.py` (around line 120) already tells the model how to format maths and charts.
-- Add new fenced block types the model can emit and the app renders natively, for example:
-  - `matrix-card`: cells, per-cell tint, caption, optional arrow and legend
-  - `compare`: two or more cards side by side, stacked on phones
-  - `flow`: titled steps with equation, caption, tint and ↓ connectors
-  - `callout`: key takeaway / boxed formula
-- Teach the model, in `rag.py`, when to use each block, plus the document structure above.
-- Add golden or widget tests like `app/test/visuals_render_test.dart`.
-
-## Facts from research (for the sync connectors, step 7)
-
-- **Yanhe Ketang / Lexue (Beijing Institute of Technology)**: no official API. A community reference
-  (github.com/1whoarei1/yanhe-api-reference, checked 2026-11-06) documents the new Lexue at
-  `zy-eclass.bit.edu.cn`:
-  - `GET /api/my-courses`
-  - `GET /api/courses/{id}/homework-activities`
-  - `GET /api/course/{id}/homework/submission-status`
-  - `GET /api/activities/{id}`
-
-  Due-date field not confirmed. Class times come from `aita.yanhekt.cn`
-  `GET /courseapi/v2/course-live/get-my-course-day?day=YYYY-MM-DD`. Login is the school's SSO, so reuse a
-  session from an embedded browser. Read-only. The user should check school rules.
-
-  The user wrote the first app's address as "ite.yanhe.kt.cn", which matched nothing. Ask for the exact
-  address, and whether homework lives in the new or old Lexue (`lexue.bit.edu.cn`).
+- **Yanhe Ketang**: no official API. A community reference (github.com/1whoarei1/yanhe-api-reference,
+  checked 2026-11-06) documents both versions:
+  - New, `https://aita.yanhekt.cn/`: course list `GET /vlabpassportapi/v1/account-profile/course`; the
+    day's classes `GET /courseapi/v2/course-live/get-my-course-day?day=YYYY-MM-DD` (start, end, room);
+    lecture times `GET /courseapi/v3/portal-home-setting/get-sub-info`. Auth: Bearer token plus session
+    cookie.
+  - Old, `https://www.yanhekt.cn/` (API on `cbiz.yanhekt.cn`): course list `GET /v2/course/private/list`;
+    live list `GET /v2/live/list?user_relationship_type=1` with scheduled start, end and location. Auth:
+    a separate Bearer token plus an `Xclient` header.
+  - No homework or announcements on Yanhe itself; homework is on Lexue.
+- **Lexue, `lexue.bit.edu.cn`** (the user's homework is here): this is the old Lexue, a Moodle site.
+  - The community reference covers it only lightly: logged-in session cookie, AJAX via
+    `POST /lib/ajax/service.php` (needs `sesskey`), e.g. `core_course_get_enrolled_courses_by_timeline_classification`.
+  - Homework endpoints are only documented for the new Lexue (`zy-eclass.bit.edu.cn`), so they don't apply.
+  - Moodle normally has better options to check first, because standard Moodle provides them (verify on
+    this site; the school may have disabled them):
+    1. **Calendar export**: Calendar → Export calendar → "Get calendar URL" gives an ICS link with
+       assignment due dates. If it works, it plugs straight into the planner's calendar feeds with no
+       custom connector.
+    2. Moodle's own AJAX functions for upcoming deadlines, such as
+       `core_calendar_get_action_events_by_timesort`, using the user's session.
+  - Login is the school's unified SSO, which is not documented. Reuse a session from an embedded browser
+    on the device. Read-only. The user should check school rules before relying on automated access.
 - **DingTalk**: calendar via built-in CalDAV. In the desktop app, Calendar settings → CalDAV sync →
-  generate username and password; the server is `calendar.dingtalk.com`; no admin needed. Messages, todos
-  and class-group homework need an org admin to approve the official CLI or API, so use the capture inbox
-  instead (Android share).
+  generate a username and password; the server is `calendar.dingtalk.com`; no admin needed. Messages,
+  todos and class-group homework need an org admin to approve the official CLI or API, so use the capture
+  inbox instead (Android share).
 - **ClassIn**: the API is institution-only (SID and secret from the admin backend). No student access and
-  no calendar export, so use the capture inbox.
+  no calendar export.
 
 ## Environment notes
 
