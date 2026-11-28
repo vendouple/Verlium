@@ -287,3 +287,63 @@ ALTER TABLE chat_messages ADD (attachments JSON)
 CREATE OR REPLACE TRIGGER attachments_seq BEFORE INSERT OR UPDATE ON chat_attachments FOR EACH ROW
 BEGIN :NEW.change_seq := vl_change_seq.NEXTVAL; :NEW.updated_at := SYSTIMESTAMP; END;
 /
+
+-- ---- v4: planner (tasks, deadlines, exams, events) and calendar feeds -------------------------
+-- Times are stored in UTC (plain TIMESTAMP). All-day items are stored at 00:00 UTC of their date.
+CREATE TABLE calendar_feeds (
+  id           VARCHAR2(36) PRIMARY KEY,
+  name         VARCHAR2(500) NOT NULL,
+  url          VARCHAR2(4000) NOT NULL,         -- ICS / webcal link
+  notebook_id  VARCHAR2(36),                    -- course its events belong to (optional)
+  kind         VARCHAR2(20) DEFAULT 'event' NOT NULL,  -- kind given to imported items
+  last_synced  TIMESTAMP,
+  last_error   VARCHAR2(4000),
+  item_count   NUMBER DEFAULT 0,
+  created_at   TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  updated_at   TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  change_seq   NUMBER,
+  deleted      NUMBER(1) DEFAULT 0 NOT NULL
+)
+/
+
+CREATE TABLE planner_items (
+  id           VARCHAR2(36) PRIMARY KEY,
+  notebook_id  VARCHAR2(36),                    -- course (a notebook); NULL = general
+  parent_id    VARCHAR2(36),                    -- subtask of another item
+  kind         VARCHAR2(20) DEFAULT 'task' NOT NULL,   -- task | assignment | exam | event | class | holiday | term
+  title        VARCHAR2(1000) NOT NULL,
+  notes        CLOB,
+  due_at       TIMESTAMP,                       -- deadline (tasks) or start (events, exams)
+  end_at       TIMESTAMP,                       -- end of an event / last day of a term or holiday
+  all_day      NUMBER(1) DEFAULT 0 NOT NULL,
+  status       VARCHAR2(10) DEFAULT 'open' NOT NULL,   -- open | done
+  done_at      TIMESTAMP,
+  priority     NUMBER(1) DEFAULT 0 NOT NULL,    -- 0 none, 1 low, 2 medium, 3 high
+  effort_min   NUMBER,                          -- estimated minutes of work
+  weight       VARCHAR2(100),                   -- grade weighting as written, e.g. "20%"
+  origin       VARCHAR2(20) DEFAULT 'manual' NOT NULL, -- manual | capture | plan | feed | chat
+  feed_id      VARCHAR2(36),
+  external_uid VARCHAR2(1000),                  -- feed event UID + occurrence, for re-sync
+  created_at   TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  updated_at   TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  change_seq   NUMBER,
+  deleted      NUMBER(1) DEFAULT 0 NOT NULL
+)
+/
+
+CREATE INDEX planner_due_idx ON planner_items(deleted, due_at)
+/
+
+CREATE INDEX planner_parent_idx ON planner_items(parent_id)
+/
+
+CREATE INDEX planner_feed_idx ON planner_items(feed_id, external_uid)
+/
+
+CREATE OR REPLACE TRIGGER calendar_feeds_seq BEFORE INSERT OR UPDATE ON calendar_feeds FOR EACH ROW
+BEGIN :NEW.change_seq := vl_change_seq.NEXTVAL; :NEW.updated_at := SYSTIMESTAMP; END;
+/
+
+CREATE OR REPLACE TRIGGER planner_items_seq BEFORE INSERT OR UPDATE ON planner_items FOR EACH ROW
+BEGIN :NEW.change_seq := vl_change_seq.NEXTVAL; :NEW.updated_at := SYSTIMESTAMP; END;
+/
