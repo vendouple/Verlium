@@ -5,6 +5,47 @@ and a Flutter app for Windows and Android (`app/`). The user is a university stu
 Verlium from a NotebookLM clone into a study companion: chat built for working through problem sets, plus
 one planner for every course's deadlines, with reminders.
 
+## Deployment: the backend runs on a VPS, not on the user's device
+
+The user has a VPS in place. Treat this as the architecture for all new work:
+
+- **Server (`server/`)**:
+  - Runs 24/7 on the VPS behind Caddy (HTTPS, `infra/Caddyfile`) as a systemd service
+    (`infra/verlium.service`, uvicorn on 127.0.0.1:8000).
+  - The database is Oracle Autonomous DB. Its network allow-list must include the VPS's public IP
+    (`docs/SETUP.md` step 1).
+  - On an Oracle Always Free VM, `infra/keepalive.sh` runs from cron so the VM isn't reclaimed.
+  - The `infra/` files were written for the Oracle Cloud A1 VM the docs planned. If the VPS is something
+    else, ask the user for the provider, OS and domain, then adjust paths and user names.
+  - `docs/SETUP.md` §4 still calls production "a later phase, to be added". Update it to match the real
+    VPS setup.
+- **Apps (`app/`)**: Windows and Android are thin clients. They store only the server URL and API token
+  (Connect screen) and never run the backend. Everything below must work with the app closed or offline.
+- **What this means for the roadmap**:
+  - Background work lives on the VPS: calendar feed sync (`planner.feed_loop()`), reminder scheduling,
+    the daily brief and job processing (`worker.py`). Never on a device.
+  - Notifications are pushed from the VPS to devices: ntfy (can be self-hosted on the same VPS) or
+    Firebase. The Windows tray app can also keep a connection open, but the server stays the source of
+    truth for when reminders fire.
+  - Time zones: the VPS clock is UTC and not the user's local time. Store times as UTC (the planner
+    already does) and have the app send its local time with offset (`now`). Save the user's IANA time zone
+    in `app_settings`, so the server can schedule "8 am daily brief" and quiet hours without an app open.
+  - The capture inbox uploads files (PDFs, screenshots) from the device to the VPS. Caddy allows up to
+    210 MB per request.
+  - School sync connectors (step 7) run from the VPS. Requests to school systems such as Lexue/Yanhe or
+    DingTalk will come from the VPS's IP, which the school may block or treat as suspicious, especially if
+    the VPS is outside China. Plan for the device to sign in and hand the session to the server, or for
+    the device to fetch and upload. Test from the VPS before building.
+  - Security: the API is internet-facing and protected only by `VERLIUM_API_TOKEN`
+    (`server/verlium/security.py`). Keep the token long and random, keep HTTPS, and don't add endpoints
+    that skip `require_token`.
+- **Deploying an update**:
+  1. SSH to the VPS and run `git pull` in `/opt/verlium`.
+  2. In `server/`, run `.venv/bin/pip install -e .` (the planner adds `icalendar` and
+     `recurring-ical-events`).
+  3. Run `.venv/bin/python -m verlium.migrate`. It applies the v4 planner tables and is safe to re-run.
+  4. Run `sudo systemctl restart verlium`.
+
 ## Status
 
 Planner phase (step 1) has started on the server only. Not run against a database, not committed.
