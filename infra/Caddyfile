@@ -1,7 +1,8 @@
-# /etc/caddy/Caddyfile. Caddy gets a Let's Encrypt certificate automatically.
-# Point a DNS name (e.g. a free DuckDNS name) at the VM's public IP, and open ports 80/443
-# in the OCI security list AND the VM firewall.
-verlium.example.duckdns.org {
+# /etc/caddy/Caddyfile, written by infra/setup-vps.sh (it replaces __DOMAIN__).
+# Caddy gets a Let's Encrypt certificate automatically. Without your own domain, use
+# <ip-with-dashes>.sslip.io (e.g. 140-245-117-48.sslip.io). Ports 80/443 must be open in the OCI
+# security list AND the VM firewall (setup-vps.sh does the VM side).
+__DOMAIN__ {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8000 {
 		flush_interval -1   # stream chat tokens (SSE) immediately

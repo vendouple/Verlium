@@ -73,6 +73,9 @@ Where the user got stuck is saved and turned into flashcards and spaced reviews.
 ## Decisions made
 
 - **Go-ahead**: given. Start with step 1, the planner.
+- **Phases**: phase 1 is the VPS/thin-client split plus the planner. Phase 2 is the chat redesign as a
+  learning assistant, with answers laid out like ChatGPT's: see `docs/CHAT_STYLE_PLAN.md`. The app shell
+  keeps its Google look on Windows and Android.
 - **School app addresses** (confirmed by the user): `https://aita.yanhekt.cn/` (new Yanhe Ketang),
   `https://www.yanhekt.cn/` (old Yanhe Ketang) and `lexue.bit.edu.cn` (old Lexue, Moodle).
 - **Android notifications**: keep the default, ntfy self-hosted on the VPS. It keeps everything on the
@@ -88,10 +91,13 @@ The user has a VPS in place. Treat this as the architecture for all new work.
 - The database is Oracle Autonomous DB. Its network allow-list must include the VPS's public IP
   (`docs/SETUP.md` step 1).
 - On an Oracle Always Free VM, `infra/keepalive.sh` runs from cron so the VM isn't reclaimed.
-- The `infra/` files were written for the Oracle Cloud A1 VM the docs planned. If the VPS is something
-  else, ask the user for the provider, OS and domain, then adjust paths and user names.
-- `docs/SETUP.md` §4 still calls production "a later phase, to be added". Update it to match the real VPS
-  setup.
+- The VPS is an Oracle Cloud Always Free AMD micro VM: Ubuntu, 1 GB RAM, 1 OCPU, `ubuntu@140.245.117.48`.
+  No domain yet, so HTTPS uses `140-245-117-48.sslip.io`. `infra/setup-vps.sh` sets it up (swap, ffmpeg,
+  Caddy, `verlium` user, Python 3.12 venv via uv, systemd with a memory cap, firewall, keep-alive);
+  `docs/SETUP.md` §4 has the steps. Keep `VERLIUM_WORKER_CONCURRENCY=1` and anything memory-hungry off
+  this box.
+- Not done yet: the script has not been run on the VPS. Ask the user which SSH key to use before
+  connecting (see the agent memory note on the key).
 
 **Apps (`app/`)**
 - Windows and Android are thin clients. They store only the server URL and API token (Connect screen) and
@@ -117,10 +123,9 @@ The user has a VPS in place. Treat this as the architecture for all new work.
   skip `require_token`.
 
 **Deploying an update**
-1. SSH to the VPS and run `git pull` in `/opt/verlium`.
-2. In `server/`, run `.venv/bin/pip install -e .` (the planner adds `icalendar` and `recurring-ical-events`).
-3. Run `.venv/bin/python -m verlium.migrate`. It applies the v4 planner tables and is safe to re-run.
-4. Run `sudo systemctl restart verlium`.
+SSH to the VPS and run `sudo /opt/verlium/infra/deploy.sh`. It pulls, installs dependencies (the planner
+adds `icalendar` and `recurring-ical-events`), runs `verlium.migrate` (applies the v4 planner tables, safe
+to re-run), restarts the service and checks `/health`.
 
 ## Status
 

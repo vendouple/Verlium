@@ -45,9 +45,39 @@ In the app, go to **Settings → Models → Add provider**:
 
 The key is encrypted with `VERLIUM_SECRET_KEY` before it is stored in Oracle. Then use **Fetch models** for each role and press **Test**.
 
-## 4. Production on the A1 VM (later phase)
+## 4. Production on the VPS
 
-See `infra/` (to be added): systemd units for uvicorn and the worker, Caddy for HTTPS, and a keep-alive timer so Oracle doesn't reclaim an idle Always Free VM.
+The server runs 24/7 on the VPS; the Windows and Android apps only store its URL and token. The scripts in
+`infra/` target Ubuntu on an Oracle Cloud Always Free VM, including the 1 GB AMD micro shape.
+
+1. **OCI Console**: in the VM's subnet security list, add ingress rules for TCP 80 and 443 from
+   `0.0.0.0/0`. In the database's network access list (step 1), add the VM's public IP.
+2. **On the VM** (as `ubuntu`):
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/vendouple/Verlium/main/infra/setup-vps.sh -o setup-vps.sh
+   sudo DOMAIN=140-245-117-48.sslip.io bash setup-vps.sh
+   ```
+
+   This adds 2 GB of swap, installs ffmpeg and Caddy, creates a `verlium` service user, clones the repo to
+   `/opt/verlium`, builds a Python 3.12 venv with `uv`, installs the systemd unit, opens ports 80/443 in
+   the VM firewall and adds the keep-alive cron. It is safe to run again. Without your own domain,
+   `<ip-with-dashes>.sslip.io` gives Caddy a name to get a certificate for.
+3. **Secrets**: copy your `server/.env` to `/opt/verlium/server/.env` (for example with `scp`, then
+   `sudo chown verlium:verlium` and `chmod 600`). On a 1 GB VM set `VERLIUM_WORKER_CONCURRENCY=1` and
+   `VERLIUM_DATA_DIR=/opt/verlium/data`.
+4. **Schema and start**:
+
+   ```bash
+   cd /opt/verlium/server && sudo -u verlium .venv/bin/python -m verlium.migrate
+   sudo systemctl restart verlium
+   curl https://140-245-117-48.sslip.io/health
+   ```
+
+5. **Apps**: on the Connect screen, enter `https://<DOMAIN>` and the `VERLIUM_API_TOKEN`.
+
+**Updating**: `sudo /opt/verlium/infra/deploy.sh` pulls, installs dependencies, migrates and restarts.
+Logs: `journalctl -u verlium -f`.
 
 ## Building the Windows app
 

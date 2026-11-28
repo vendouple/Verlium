@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     api_token: str = ""
     secret_key: str = ""
     data_dir: Path = Path("./data")
+    worker_concurrency: int = 3  # background jobs at once; use 1 on a 1 GB server
 
     # Ingestion
     chunk_chars: int = 1200

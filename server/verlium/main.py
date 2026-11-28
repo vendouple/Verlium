@@ -8,8 +8,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 
-from . import db, worker
+from . import db, planner, worker
+from .config import get_settings
 from .routers import activity, chat, notebooks, notes, settings, sources, studio
+from .routers import planner as planner_router
 from .security import require_token
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -18,17 +20,21 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.open_pool()
-    task = asyncio.create_task(worker.run_forever())
+    tasks = [asyncio.create_task(worker.run_forever(get_settings().worker_concurrency)),
+             asyncio.create_task(planner.feed_loop())]
     yield
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     await db.close_pool()
 
 
 app = FastAPI(title="Verlium", version="0.1.0", lifespan=lifespan)
 
-for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router):
+for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,
+          planner_router.router):
     app.include_router(r, prefix="/api", dependencies=[Depends(require_token)])
 
 

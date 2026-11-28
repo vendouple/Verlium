@@ -1,0 +1,117 @@
+# Chat style plan: answers that read like ChatGPT's
+
+This is phase 2 of the redesign, after the planner (see `HANDOFF.md`). The goal is a chat that works as a
+learning assistant. The app itself keeps its Google look (Google Sans Flex, Material colours, the
+NotebookLM layout). Only the inside of a chat answer follows ChatGPT's layout and pacing.
+
+The user finds ChatGPT's answers much easier to learn from than Gemini's or Claude's. The evidence is the
+same LU-factorisation homework asked of all three, plus ChatGPT answers on projectile motion and a Chinese
+measure-word exercise. Reference screenshots are in `docs/ui/chat-style-refs/`.
+
+## What makes ChatGPT's answers easy to read
+
+Measured in the LU answer: **272 display equations, 186 short paragraphs and only 3 bullet lists.** Almost
+every line is either one short sentence or one equation, alternating.
+
+- **One step per line.** A short lead-in on its own line ("Multiplying gives", "Substitute into the second
+  equation:", "Therefore,"), then one centred equation. Each change to the equation gets its own display
+  line. Never a chain of ⟹ on one line, never maths inside bullets.
+- **Setup first, then algebra.** Write the matrix form, then "Multiplying gives" the equations. A system
+  shown together is one block aligned on "=". A diagram comes at the step it explains, before the formulas.
+- **Boxes mark what matters.** Every solved intermediate result, the final answer and any derived key
+  formula are in `\boxed{}`.
+- **Quiet hierarchy.** `## Exercise 1`, then `### Step 1: Forward substitution`, then a one-line "Solve
+  Ly = b.". A divider (`---`) between questions. Headings are only slightly larger than body text; weight
+  and space above do the work.
+- **Bullets only for short text.** Summaries go in tables (e.g. "Questions | What you need to do",
+  "Recommended revision order", a vocab table).
+- **Languages use the same pacing.** Each item: a bold label with the hanzi, an italic pinyin line, and a
+  plain English line, each on its own line, with a gap between items and a summary table at the end.
+- **How it talks.** Plain short sentences, no filler. If the request is ambiguous it asks one short
+  question ("Which exercise, 1–12?"). It ends with one concrete offer of what to do next.
+- **Revision framing only on request.** "High-school revision" and "New concept" sections appeared because
+  the user asked for them. They are not part of the default style.
+- **It checks its maths.** In the LU chat it ran Python on all 10 answers before writing.
+
+Gemini put the working in nested bullets with long ⟹ chains that wrap mid-equation, had no visuals and
+barely visible headings. Claude was correct but compressed into short bullet lists with no overview,
+visuals or step labels: an answer key, not a lesson.
+
+## Measured layout (ChatGPT, desktop, dark)
+
+| | ChatGPT | Verlium today |
+| --- | --- | --- |
+| Text column | 768 px | 760 px (same) |
+| Body | 16 px / 26 px line height | 17 / 24 |
+| Paragraph gap | 8 px | 8 px |
+| H1 / H2 / H3 | 20 / 18 / 16 px, weight 600; H2 16 px above, H3 24 px above | 24 / 21 / 18 px, little space above |
+| Display maths | ~1.21× body (19.4 px), 16 px above and below | ~1.4×, 14 px |
+| Inline maths | ~1.06× body | 1.05× |
+| Tables | no vertical or outer borders; 14 px text; header weight 600; cell padding 8 px 8 px 8 px 0; rows split by a 5 % white hairline | full grid |
+| Cards | background one step lighter than the page (#212121 on #0e0e0e), 16 px radius, hairline border (white 15 %), 16 px padding | none |
+| Line breaks | a single newline is kept | joined into one line |
+
+## Visuals
+
+ChatGPT builds answers from a small set of pieces: card (Box), side-by-side Grid, Label, Divider, Math,
+Table and a radio quiz. Seen in the LU answer:
+
+1. Compare cards: lower vs upper triangular matrix, cells tinted (green for L, blue for U), zeros grey,
+   caption underneath.
+2. Direction cards: forward vs back substitution with a coloured arrow and the solve order (y₁ → y₂ → y₃).
+3. Flow diagram: boxes joined by ↓ from the original problem to the final answer.
+4. Legend card: which cells of L are multipliers and which are the 1s on the diagonal.
+5. Annotated matrix: pivot in green, entries to eliminate in red, labelled with brackets.
+6. Pivot map: "P" and "×" grids for columns 1 → 2 → 3.
+7. Step-through "Building L and U": both matrices, "Step 1 of 4", Previous / Next, progress bar; each step
+   changes cells and shows the row operation and one sentence.
+8. Quiz: five multiple-choice questions, "0/5 answered", reset.
+9. Projectile answer: an SVG diagram (velocity vector, θ, v cos θ and v sin θ in the same blue as the text
+   labels, the dashed trajectory) at Step 1.
+
+ChatGPT also has ready-made interactive modules for 70+ maths and science topics (released March 2026):
+sliders update the solved values and the drawing live, and the formula is shown with the current values
+filled in (e.g. the lens equation with "v ≈ 28, m ≈ −1").
+
+## The plan
+
+### A. How the model writes (`server/verlium/rag.py`)
+
+- Replace the maths rule at `VISUALS` (it currently asks for one `aligned` block with all steps, the
+  opposite of this style) with the rules above.
+- Add three short worked examples (an equation solve, a derivation, a Chinese exercise). Models copy
+  examples more reliably than rules, especially smaller ones.
+- Add: ask one short question when the request is ambiguous; end with one concrete next-step offer;
+  revision sections only when asked.
+
+### B. How the app lays out text (`app/lib/widgets/markdown.dart`, `rich_content.dart`)
+
+- Match the measured table: body 16/26, heading sizes and space above, display maths size and gaps,
+  borderless tables with row hairlines, a faint `---` divider with room around it, kept single line breaks.
+- Keep Google Sans Flex and the theme colours.
+
+### C. Visuals in one card style
+
+- **Static, drawn natively** (fast, no webview, works on Android with many visuals per answer): `compare`
+  cards, `matrix` (tinted cells, brackets, side arrow, legend, caption), `flow`, and SVG diagrams.
+- **Interactive** stays in the `widget` webview, with a built-in kit so every widget shares the card look
+  and the model writes less code: card header (title, plus status such as "Step 1 of 4" or "0/5
+  answered"), slider rows with live values, Previous / Next with a progress bar, quiz with reset,
+  play/pause for simulations, and plot helpers for axes, curves and vectors.
+- **Sliders whenever a number changes the picture**: speed and angle redraw the projectile path and
+  update range and maximum height; a draggable point moves a tangent; an n slider changes a Riemann sum.
+  Show the formula with live values substituted.
+- Load webviews only when scrolled into view.
+- To collect more references, ask ChatGPT for simulations (the user allows using their ChatGPT in Edge in
+  a new chat for this).
+
+### D. Check the maths before answering
+
+A small sandboxed Python (sympy) tool on the server that the model can call. Needs tool calling (plan
+step 2, chat actions). Keep tight memory and time limits on the 1 GB VPS.
+
+### E. Compare against ChatGPT
+
+- Golden tests for the three reference answers (LU, projectile, Chinese).
+- Ask Verlium the same three questions and compare side by side with the screenshots.
+- A small output check that flags maths in bullets, ⟹ chains and a missing boxed final answer.

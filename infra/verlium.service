@@ -1,4 +1,4 @@
-# /etc/systemd/system/verlium.service on the OCI Ampere A1 VM (Ubuntu/Oracle Linux)
+# /etc/systemd/system/verlium.service, installed by infra/setup-vps.sh
 [Unit]
 Description=Verlium API server
 After=network-online.target
@@ -8,9 +8,12 @@ Wants=network-online.target
 User=verlium
 WorkingDirectory=/opt/verlium/server
 EnvironmentFile=/opt/verlium/server/.env
-ExecStart=/opt/verlium/server/.venv/bin/uvicorn verlium.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+ExecStart=/opt/verlium/server/.venv/bin/uvicorn verlium.main:app --host 127.0.0.1 --port 8000 --proxy-headers --workers 1
 Restart=always
 RestartSec=3
+# A 1 GB VM: let the kernel kill a runaway PDF/render job instead of freezing the box.
+MemoryHigh=650M
+MemoryMax=800M
 
 [Install]
 WantedBy=multi-user.target
