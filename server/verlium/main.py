@@ -12,6 +12,7 @@ from . import db, planner, worker
 from .config import get_settings
 from .routers import activity, chat, notebooks, notes, settings, sources, studio
 from .routers import planner as planner_router
+from .routers import system
 from .security import require_token
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -31,14 +32,16 @@ async def lifespan(app: FastAPI):
     await db.close_pool()
 
 
+COMMIT = system.current_commit()  # the code this process is running; the app watches it change after an update
+
 app = FastAPI(title="Verlium", version="0.1.0", lifespan=lifespan)
 
 for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,
-          planner_router.router):
+          planner_router.router, system.router):
     app.include_router(r, prefix="/api", dependencies=[Depends(require_token)])
 
 
 @app.get("/health")
 async def health():
     row = await db.fetch_one("SELECT 1 ok FROM dual")
-    return {"ok": bool(row), "service": "verlium", "version": app.version}
+    return {"ok": bool(row), "service": "verlium", "version": app.version, "commit": COMMIT}

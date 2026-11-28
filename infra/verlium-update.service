@@ -1,0 +1,10 @@
+# /etc/systemd/system/verlium-update.service, installed by infra/setup-vps.sh. Started by verlium-update.path.
+[Unit]
+Description=Update Verlium from GitHub
+
+[Service]
+Type=oneshot
+ExecStart=/opt/verlium/infra/deploy.sh
+# Never loop: clear the request even if the deploy fails (the log says why: journalctl -u verlium-update).
+ExecStopPost=/bin/rm -f /opt/verlium/.update-request
+TimeoutStartSec=15min

@@ -58,10 +58,13 @@ sudo -u verlium -H bash -lc '
   uv pip install --python .venv/bin/python -e .
 '
 
-echo "== systemd"
-install -m 644 "${APP_DIR}/infra/verlium.service" /etc/systemd/system/verlium.service
+echo "== systemd: API service, plus the updater behind the app's Update server button"
+for unit in verlium.service verlium-update.path verlium-update.service; do
+  install -m 644 "${APP_DIR}/infra/$unit" "/etc/systemd/system/$unit"
+done
 systemctl daemon-reload
 systemctl enable verlium
+systemctl enable --now verlium-update.path
 [ -f "${APP_DIR}/server/.env" ] && systemctl restart verlium || echo "!! ${APP_DIR}/server/.env is missing: the service starts once it exists"
 
 echo "== Caddy (HTTPS for ${DOMAIN})"

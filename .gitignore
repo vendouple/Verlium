@@ -26,3 +26,7 @@ app/android/key.properties
 *.iml
 data_server.log
 *.egg-info/
+
+# Server self-update request flag (written by the API on the VPS)
+.update-request
+server/data_server.*.log

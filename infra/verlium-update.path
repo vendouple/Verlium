@@ -1,0 +1,12 @@
+# /etc/systemd/system/verlium-update.path, installed by infra/setup-vps.sh.
+# The API (running as the unprivileged verlium user) writes /opt/verlium/.update-request when the user taps
+# "Update server" in the app; this starts verlium-update.service as root, which pulls from GitHub and restarts.
+[Unit]
+Description=Watch for Verlium update requests
+
+[Path]
+PathExists=/opt/verlium/.update-request
+Unit=verlium-update.service
+
+[Install]
+WantedBy=multi-user.target

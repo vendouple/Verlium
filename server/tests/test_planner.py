@@ -103,3 +103,12 @@ def test_schema_has_planner_tables():
     schema = (Path(__file__).parents[1] / "verlium" / "schema.sql").read_text(encoding="utf-8")
     sql = " ".join(statements(schema)).lower()
     assert "create table planner_items" in sql and "create table calendar_feeds" in sql
+
+
+def test_system_update_helpers_run_outside_the_vps():
+    from verlium.routers import system
+
+    commit = system.current_commit()
+    assert commit is None or len(commit) == 40
+    ok, note = system.updatable()
+    assert ok is False and note  # no systemd path unit on a dev machine

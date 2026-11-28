@@ -76,8 +76,30 @@ The server runs 24/7 on the VPS; the Windows and Android apps only store its URL
 
 5. **Apps**: on the Connect screen, enter `https://<DOMAIN>` and the `VERLIUM_API_TOKEN`.
 
-**Updating**: `sudo /opt/verlium/infra/deploy.sh` pulls, installs dependencies, migrates and restarts.
-Logs: `journalctl -u verlium -f`.
+**Updating the server**: the app shows "Server update available" on the home screen when GitHub's `main`
+has new server or infra changes. **Update server** writes a request file; a root systemd path unit
+(`infra/verlium-update.path`) runs `infra/deploy.sh`, which pulls, installs dependencies, migrates and
+restarts. You can also run `sudo /opt/verlium/infra/deploy.sh` yourself. The repo is public, so the VPS
+pulls without credentials; secrets stay in `/opt/verlium/server/.env`, which git ignores.
+Logs: `journalctl -u verlium -f` and `journalctl -u verlium-update`.
+
+## 5. App builds and updates
+
+Every push to `main` that touches `app/` runs `.github/workflows/build-apps.yml`. It builds
+`verlium-android.apk` and `verlium-windows-setup.exe` (plus a portable zip) and publishes them as a GitHub
+release tagged `v<version>-build.<run number>`. The apps check the latest release at startup (and from
+Settings → Check for updates). Windows downloads the installer, runs it silently and reopens; Android
+opens the APK download for the system installer.
+
+Android updates only install over the previous version when every APK is signed with the same key. Add
+these repository secrets once (Settings → Secrets and variables → Actions); without them CI signs with a
+throwaway key:
+
+- `ANDROID_KEYSTORE_BASE64`: the base64 of the PKCS12 keystore
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`: `verlium`
+
+Keep a private backup of the keystore. Never commit it.
 
 ## Building the Windows app
 

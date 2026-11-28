@@ -1,0 +1,118 @@
+import 'package:flutter/material.dart';
+
+import '../state/updates.dart';
+import '../theme.dart';
+import 'common.dart';
+
+/// Home-screen cards for a new app build and a server update. Each can be dismissed until the next check.
+class UpdateBanners extends StatefulWidget {
+  const UpdateBanners({super.key});
+
+  @override
+  State<UpdateBanners> createState() => _UpdateBannersState();
+}
+
+class _UpdateBannersState extends State<UpdateBanners> {
+  bool _hideApp = false, _hideServer = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Updates.I.check();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Updates.I,
+        builder: (context, _) {
+          final u = Updates.I;
+          final server = u.server;
+          return Column(children: [
+            if (u.appAvailable && !_hideApp)
+              _Card(
+                icon: Icons.system_update_alt_rounded,
+                title: 'Verlium ${u.app!.version} (build ${u.app!.build}) is available',
+                body: 'You have build $appBuild.${u.installing ? ' Downloading and installing…' : ''}',
+                busy: u.installing,
+                action: Theme.of(context).platform == TargetPlatform.android ? 'Download' : 'Update and restart',
+                onAction: u.installApp,
+                onDismiss: () => setState(() => _hideApp = true),
+              ),
+            if (server != null && server.available && !_hideServer)
+              _Card(
+                icon: Icons.dns_outlined,
+                title: 'Server update available',
+                body: [
+                  '${server.behind} new change${server.behind == 1 ? '' : 's'} on GitHub'
+                      '${server.latestMessage != null ? ': "${server.latestMessage}"' : ''}.',
+                  if (!server.updatable) server.note ?? 'Update it on the VPS with infra/deploy.sh.',
+                  if (u.serverUpdating) 'Updating; the server restarts and is back in about a minute…',
+                ].join(' '),
+                busy: u.serverUpdating,
+                action: server.updatable ? 'Update server' : null,
+                onAction: () async {
+                  if (await confirm(context,
+                      title: 'Update the server?',
+                      body: 'The VPS pulls the latest code from GitHub, installs it and restarts. Chats in progress '
+                          'are interrupted for about a minute.',
+                      action: 'Update')) {
+                    await u.updateServer();
+                    if (context.mounted) toast(context, u.error ?? 'Server updated');
+                  }
+                },
+                onDismiss: () => setState(() => _hideServer = true),
+              ),
+            if (u.error != null && !u.installing && !u.serverUpdating)
+              ErrorBox(message: u.error!),
+          ]);
+        },
+      );
+}
+
+class _Card extends StatelessWidget {
+  final IconData icon;
+  final String title, body;
+  final String? action;
+  final bool busy;
+  final VoidCallback? onAction;
+  final VoidCallback onDismiss;
+  const _Card(
+      {required this.icon,
+      required this.title,
+      required this.body,
+      required this.action,
+      required this.busy,
+      required this.onAction,
+      required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
+      decoration: BoxDecoration(color: v.sourceGuide, borderRadius: BorderRadius.circular(24)),
+      child: Row(children: [
+        Icon(icon, color: v.link),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: vText(15, 20, weight: FontWeight.w600, color: v.textTitle)),
+            const SizedBox(height: 2),
+            Text(body, style: vText(13, 18, color: v.text)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        if (busy)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        else ...[
+          if (action != null) FilledButton(onPressed: onAction, child: Text(action!)),
+          IconButton(tooltip: 'Not now', icon: const Icon(Icons.close, size: 18), onPressed: onDismiss),
+        ],
+      ]),
+    );
+  }
+}

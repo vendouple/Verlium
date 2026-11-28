@@ -141,7 +141,10 @@ Planner (step 1) is built on both sides. It has not yet run against the real dat
 | `server/tests/test_planner.py` | Done: dates, proposals, ICS with RRULE and all-day events (27 server tests pass) |
 | `app/lib/state/planner_store.dart`, `screens/planner_screen.dart`, `widgets/planner_*.dart` | Done: Today / All tasks / Calendar tabs, course filter, editor, capture inbox with review, "Plan this", calendar links, home "Due soon" strip and Planner button. Phone layout: FABs and full-screen dialogs; desktop: header buttons and side-by-side calendar |
 | `app/test/planner_test.dart` | Done: renders at phone and desktop sizes (22 app tests pass) |
-| VPS | Scripts ready (`infra/setup-vps.sh`, `infra/deploy.sh`), not run yet |
+| VPS | Scripts ready (`infra/setup-vps.sh`, `infra/deploy.sh`), not run yet. The user is still finding the right SSH key |
+| Server self-update | `GET/POST /api/system/update` + `infra/verlium-update.path`/`.service`: the app prompts, the VPS pulls from GitHub and restarts |
+| App builds | `.github/workflows/build-apps.yml` publishes APK + Windows installer as a release on each app change; `tests.yml` runs both test suites |
+| App updates | `app/lib/state/updates.dart`: checks the latest release; Windows installs silently, Android opens the APK |
 
 Not done for the planner: an end-to-end run against Oracle, Android "share to Verlium" into the capture
 inbox (step 3), and reminders (step 3).

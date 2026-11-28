@@ -9,6 +9,7 @@ import '../widgets/common.dart';
 import '../widgets/logo.dart';
 import '../widgets/planner_widgets.dart';
 import '../widgets/settings_menu.dart';
+import '../widgets/update_banner.dart';
 import 'notebook_screen.dart';
 import 'planner_screen.dart';
 
@@ -153,6 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListView(
                 padding: EdgeInsets.symmetric(horizontal: w >= 600 ? 48 : 16, vertical: 16),
                 children: [
+                  const UpdateBanners(),
                   ListenableBuilder(
                     listenable: _planner,
                     builder: (context, _) => _planner.error != null && _planner.items.isEmpty
