@@ -89,7 +89,10 @@ Planner phase (step 1) has started on the server only. Not run against a databas
 ## Chat visual style (new requirement, applies to step 4 and the chat in general)
 
 The user strongly prefers how ChatGPT presents explanations over Claude and Gemini, and wants it
-replicated. From their screenshots of a ChatGPT answer on LU factorization, the patterns are:
+replicated. Reference screenshots are in `docs/ui/chat-style-refs/` (01–05). Five more were shared but not
+saved: the flow diagram, "Question 1 / Given", two "Step 1: Solve Ly = b" shots and the L-multipliers
+legend card. Ask the user to add them as 06–10. From all ten screenshots of a ChatGPT answer on LU
+factorization, the patterns are:
 
 - **Document-like structure**: big section headings ("Part 1 — Revision and new concepts"), numbered
   subheadings ("3. New concept: …"), short plain sentences between blocks, and an overview table at the
