@@ -215,3 +215,123 @@ class Note {
         version = (j['version'] as num?)?.toInt() ?? 1,
         updatedAt = _dt(j['updated_at']);
 }
+
+/// A planner date from the API: "YYYY-MM-DD" is an all-day date (kept as that local calendar day),
+/// anything else is a UTC instant shown in local time.
+DateTime? plannerDate(dynamic v) {
+  if (v == null) return null;
+  final s = v.toString();
+  if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s)) {
+    final p = s.split('-').map(int.parse).toList();
+    return DateTime(p[0], p[1], p[2]);
+  }
+  return DateTime.tryParse(s)?.toLocal();
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// Local date/time -> API value: all-day as "YYYY-MM-DD", otherwise UTC ISO.
+String? plannerApiDate(DateTime? d, bool allDay) {
+  if (d == null) return null;
+  if (allDay) return '${d.year}-${_two(d.month)}-${_two(d.day)}';
+  return d.toUtc().toIso8601String().replaceFirst(RegExp(r'\.\d+Z$'), 'Z');
+}
+
+/// The device's local time with its UTC offset, e.g. 2026-11-28T14:03:00+08:00 (the server's `now`).
+String localNowIso([DateTime? at]) {
+  final n = at ?? DateTime.now();
+  final off = n.timeZoneOffset;
+  final sign = off.isNegative ? '-' : '+';
+  final m = off.inMinutes.abs();
+  return '${n.year}-${_two(n.month)}-${_two(n.day)}T${_two(n.hour)}:${_two(n.minute)}:${_two(n.second)}'
+      '$sign${_two(m ~/ 60)}:${_two(m % 60)}';
+}
+
+const plannerKinds = ['task', 'assignment', 'exam', 'event', 'class', 'holiday', 'term'];
+
+class PlannerItem {
+  String? id;
+  String? notebookId, parentId, notes, weight, feedId;
+  String kind, title, status, origin;
+  DateTime? dueAt, endAt, doneAt;
+  bool allDay;
+  int priority;
+  int? effortMin;
+  final DateTime? createdAt;
+
+  PlannerItem({
+    this.id,
+    this.notebookId,
+    this.parentId,
+    this.kind = 'task',
+    this.title = '',
+    this.notes,
+    this.dueAt,
+    this.endAt,
+    this.allDay = true,
+    this.status = 'open',
+    this.priority = 0,
+    this.effortMin,
+    this.weight,
+    this.origin = 'manual',
+  })  : createdAt = null,
+        feedId = null;
+
+  PlannerItem.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        notebookId = j['notebook_id'],
+        parentId = j['parent_id'],
+        kind = j['kind'] ?? 'task',
+        title = j['title'] ?? '',
+        notes = j['notes'],
+        dueAt = plannerDate(j['due_at']),
+        endAt = plannerDate(j['end_at']),
+        doneAt = plannerDate(j['done_at']),
+        allDay = j['all_day'] == true || j['all_day'] == 1,
+        status = j['status'] ?? 'open',
+        priority = (j['priority'] as num?)?.toInt() ?? 0,
+        effortMin = (j['effort_min'] as num?)?.toInt(),
+        weight = j['weight'],
+        origin = j['origin'] ?? 'manual',
+        feedId = j['feed_id'],
+        createdAt = _dt(j['created_at']);
+
+  bool get done => status == 'done';
+
+  /// Tasks and assignments have deadlines; the rest are things that happen at a time.
+  bool get isDeadline => kind == 'task' || kind == 'assignment';
+
+  Map<String, dynamic> toJson() => {
+        'id': ?id,
+        'notebook_id': notebookId,
+        'parent_id': parentId,
+        'kind': kind,
+        'title': title,
+        'notes': notes,
+        'due_at': plannerApiDate(dueAt, allDay),
+        'end_at': plannerApiDate(endAt, allDay),
+        'all_day': allDay,
+        'status': status,
+        'priority': priority,
+        'effort_min': effortMin,
+        'weight': weight,
+        'origin': origin,
+      };
+}
+
+class CalendarFeed {
+  final String id, name, url, kind;
+  final String? notebookId, lastError;
+  final DateTime? lastSynced;
+  final int itemCount;
+
+  CalendarFeed.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['name'] ?? 'Calendar',
+        url = j['url'] ?? '',
+        kind = j['kind'] ?? 'event',
+        notebookId = j['notebook_id'],
+        lastError = j['last_error'],
+        lastSynced = _dt(j['last_synced']),
+        itemCount = (j['item_count'] as num?)?.toInt() ?? 0;
+}

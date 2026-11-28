@@ -3,11 +3,14 @@ import 'package:intl/intl.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../state/planner_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
+import '../widgets/planner_widgets.dart';
 import '../widgets/settings_menu.dart';
 import 'notebook_screen.dart';
+import 'planner_screen.dart';
 
 final dateFmt = DateFormat('MMM d, y');
 
@@ -23,11 +26,24 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _error;
   bool _grid = true;
   String _query = '';
+  final _planner = PlannerStore();
 
   @override
   void initState() {
     super.initState();
     _load();
+    _planner.load();
+  }
+
+  @override
+  void dispose() {
+    _planner.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openPlanner() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlannerScreen(store: _planner)));
+    _planner.load();
   }
 
   Future<void> _load() async {
@@ -108,6 +124,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 const SizedBox(width: 8),
                 if (w >= 600)
+                  OutlinedButton.icon(
+                    onPressed: _openPlanner,
+                    icon: const Icon(Icons.event_note_outlined, size: 18),
+                    label: const Text('Planner'),
+                  )
+                else
+                  IconButton(tooltip: 'Planner', icon: const Icon(Icons.event_note_outlined), onPressed: _openPlanner),
+                const SizedBox(width: 8),
+                if (w >= 600)
                   SegmentedButton<bool>(
                     showSelectedIcon: false,
                     style: SegmentedButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -124,10 +149,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: () => Future.wait([_load(), _planner.load()]),
               child: ListView(
                 padding: EdgeInsets.symmetric(horizontal: w >= 600 ? 48 : 16, vertical: 16),
                 children: [
+                  ListenableBuilder(
+                    listenable: _planner,
+                    builder: (context, _) => _planner.error != null && _planner.items.isEmpty
+                        ? const SizedBox.shrink()
+                        : DueSoonStrip(store: _planner, onOpen: _openPlanner),
+                  ),
                   Row(children: [
                     Text('Recent notebooks', style: vText(24, 32, color: v.textTitle)),
                     const Spacer(),

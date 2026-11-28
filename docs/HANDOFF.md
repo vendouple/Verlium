@@ -129,17 +129,22 @@ to re-run), restarts the service and checks `/health`.
 
 ## Status
 
-Planner (step 1) has started on the server only. Not run against a database.
+Planner (step 1) is built on both sides. It has not yet run against the real database or on the VPS.
 
-| File | State |
+| Part | State |
 | --- | --- |
 | `server/verlium/schema.sql` | Done: v4 section adds `calendar_feeds` and `planner_items` with triggers |
 | `server/pyproject.toml` | Done: adds `icalendar` and `recurring-ical-events` |
-| `server/verlium/planner.py` | Written, untested: date helpers, AI capture, AI "plan this", ICS parsing and sync, feed loop |
-| `server/verlium/routers/planner.py` | Not started |
-| Register router + start `planner.feed_loop()` in `server/verlium/main.py` lifespan | Not started |
-| Unit tests in `server/tests/` | Not started |
-| Flutter planner UI | Not started |
+| `server/verlium/planner.py` | Done: date helpers, AI capture, AI "plan this", ICS parsing and sync, feed loop |
+| `server/verlium/routers/planner.py` | Done: items CRUD + bulk, capture, plan, feeds (see "Planner API") |
+| `server/verlium/main.py` | Done: router registered; `planner.feed_loop()` runs beside the worker |
+| `server/tests/test_planner.py` | Done: dates, proposals, ICS with RRULE and all-day events (27 server tests pass) |
+| `app/lib/state/planner_store.dart`, `screens/planner_screen.dart`, `widgets/planner_*.dart` | Done: Today / All tasks / Calendar tabs, course filter, editor, capture inbox with review, "Plan this", calendar links, home "Due soon" strip and Planner button. Phone layout: FABs and full-screen dialogs; desktop: header buttons and side-by-side calendar |
+| `app/test/planner_test.dart` | Done: renders at phone and desktop sizes (22 app tests pass) |
+| VPS | Scripts ready (`infra/setup-vps.sh`, `infra/deploy.sh`), not run yet |
+
+Not done for the planner: an end-to-end run against Oracle, Android "share to Verlium" into the capture
+inbox (step 3), and reminders (step 3).
 
 ### `planner.py` conventions
 
@@ -157,32 +162,21 @@ Planner (step 1) has started on the server only. Not run against a database.
 - `sync_feed()` upserts by `(feed_id, external_uid)`, keeps the user's edits to other fields, and
   soft-deletes events that vanished inside the synced window (30 days back, 365 ahead).
 
-## Next steps for the planner
+## Planner API (`/api/planner`, all need the bearer token)
 
-1. **Router** `server/verlium/routers/planner.py`, following `routers/notes.py`:
-   - `GET /planner/items` with optional `from`, `to`, `notebook_id`, `include_done`
-   - `POST /planner/items` and `POST /planner/items/bulk`
-   - `PATCH /planner/items/{id}`; setting status to done sets `done_at`
-   - `DELETE /planner/items/{id}`, which also deletes its subtasks
-   - `POST /planner/capture`, multipart with `text`, `now` and an optional `file`; returns `{items}`
-   - `POST /planner/items/{id}/plan` with body `{now}`; returns `{items}`
-   - `GET`, `POST` and `DELETE /planner/feeds`, plus `POST /planner/feeds/{id}/sync`
-2. **Wire up** the router in `main.py`, and start `planner.feed_loop()` as a task in the lifespan.
-3. **Tests**: `parse_when`, `local_to_api`, `normalize_proposal`, and `parse_ics` on a small inline ICS with
-   an RRULE and an all-day event. These need no DB.
-4. **Flutter**:
-   - `PlannerScreen` with three tabs:
-     - Today: overdue, today, next 7 days, exam countdowns
-     - All tasks: grouped by date, filter by course
-     - Calendar: month grid and a day list
-   - An item editor dialog.
-   - A capture dialog: paste text, pick a file, or paste an image, then a review list with checkboxes and
-     editable fields before saving.
-   - A "Plan this" action that shows proposed subtasks for confirmation.
-   - Calendar-feed management.
-   - An entry from the home screen header, plus a "Due soon" strip on the home screen.
-   - Patterns to copy: `lib/api/api.dart`, `lib/api/models.dart` (`_dt` helper), `lib/screens/memory_screen.dart`,
-     theme tokens via `context.v` and `vText()`.
+- `GET /items?from=&to=&notebook_id=&include_done=&parent_id=`
+- `POST /items`, `POST /items/bulk` (`{items: [...]}`), `PATCH /items/{id}` (status done sets `done_at`),
+  `DELETE /items/{id}` (soft-deletes subtasks too)
+- `POST /capture`: multipart `text`, `now`, optional `file` (PDF, image, text) -> `{items}` proposals
+- `POST /items/{id}/plan` with `{now}` -> `{items}` proposed subtasks (with `parent_id`)
+- `GET` / `POST /feeds`, `POST /feeds/{id}/sync`, `DELETE /feeds/{id}?keep_items=`
+
+## Next steps
+
+1. Deploy to the VPS (`docs/SETUP.md` §4) and try the planner end to end: capture from a real brief, a
+   syllabus PDF and a screenshot; add the Lexue calendar export link if the site offers it.
+2. Step 2, chat actions, then step 3 (tray, ntfy notifications, Android share into capture).
+3. Phase 2: the chat redesign in `docs/CHAT_STYLE_PLAN.md`.
 
 ## Implementation notes for later steps
 

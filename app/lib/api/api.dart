@@ -94,6 +94,16 @@ class Api {
     return _decode(await http.Response.fromStream(streamed));
   }
 
+  /// Multipart POST where the file is optional (e.g. the planner's capture inbox: text, a file, or both).
+  Future<dynamic> postForm(String path, Map<String, String> fields, {String? filename, Uint8List? bytes}) async {
+    final req = http.MultipartRequest('POST', _u(path))
+      ..headers['Authorization'] = 'Bearer $_token'
+      ..fields.addAll(fields);
+    if (bytes != null) req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename ?? 'upload'));
+    final streamed = await _http.send(req);
+    return _decode(await http.Response.fromStream(streamed));
+  }
+
   /// Streams chat events. Cancel the subscription to stop generation client-side.
   Stream<ChatEvent> ask(
     String notebookId,
