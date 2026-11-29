@@ -9,6 +9,7 @@ class Notebook {
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final int sourceCount;
+  int iconRev; // > 0: the notebook has an uploaded picture instead of the emoji
 
   Notebook.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -18,7 +19,8 @@ class Notebook {
         chatConfig = Map<String, dynamic>.from(j['chat_config'] ?? {}),
         createdAt = _dt(j['created_at']),
         updatedAt = _dt(j['updated_at']),
-        sourceCount = (j['source_count'] as num?)?.toInt() ?? 0;
+        sourceCount = (j['source_count'] as num?)?.toInt() ?? 0,
+        iconRev = (j['icon_rev'] as num?)?.toInt() ?? 0;
 }
 
 class Source {

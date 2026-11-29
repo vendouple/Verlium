@@ -234,6 +234,13 @@ ThemeData buildTheme(Brightness b) {
       decoration: BoxDecoration(color: t.textStrong, borderRadius: BorderRadius.circular(6)),
       textStyle: TextStyle(color: t.bg, fontSize: 12),
     ),
-    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: t.textStrong),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: t.card,
+      contentTextStyle: TextStyle(fontSize: 14, height: 20 / 14, color: t.textStrong),
+      actionTextColor: t.primary,
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: t.cardBorder)),
+    ),
   );
 }

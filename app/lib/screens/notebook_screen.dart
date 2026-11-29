@@ -7,9 +7,11 @@ import '../widgets/add_sources_dialog.dart';
 import '../widgets/chat_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
+import '../widgets/notebook_icon.dart';
 import '../widgets/settings_menu.dart';
 import '../widgets/sources_panel.dart';
 import '../widgets/studio_panel.dart';
+import 'planner_screen.dart';
 
 /// Notebook page: 3 resizable panels at ≥1051 px, tabs [Sources | Chat | Studio] below (UI-SPEC §2).
 class NotebookScreen extends StatefulWidget {
@@ -89,7 +91,17 @@ class _NotebookScreenState extends State<NotebookScreen> with SingleTickerProvid
                     onPressed: () => Navigator.of(context).maybePop(),
                     icon: const VerliumLogo(size: 32),
                   ),
-                  const SizedBox(width: 8),
+                  if (nb != null)
+                    IconButton(
+                      tooltip: 'Change icon',
+                      onPressed: () async {
+                        final u = await pickNotebookIcon(context, nb);
+                        if (u != null) store.setNotebook(u);
+                      },
+                      icon: NotebookIcon(nb, size: 22),
+                    )
+                  else
+                    const SizedBox(width: 8),
                   Expanded(
                     child: nb == null
                         ? const SizedBox()
@@ -113,6 +125,13 @@ class _NotebookScreenState extends State<NotebookScreen> with SingleTickerProvid
                       label: const Text('Add sources'),
                     ),
                   const SizedBox(width: 4),
+                  if (nb != null)
+                    IconButton(
+                      tooltip: 'Planner for this notebook',
+                      onPressed: () => Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => PlannerScreen(initialCourse: nb.id))),
+                      icon: Icon(Icons.checklist_rounded, color: v.iconMuted),
+                    ),
                   const SettingsButton(),
                   const SizedBox(width: 8),
                 ]),

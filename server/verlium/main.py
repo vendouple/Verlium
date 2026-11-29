@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
 
 COMMIT = system.current_commit()  # the code this process is running; the app watches it change after an update
 
-app = FastAPI(title="Verlium", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Verlium", version="1.1.0", lifespan=lifespan)
 
 for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,
           planner_router.router, system.router):

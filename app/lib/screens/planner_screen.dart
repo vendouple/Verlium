@@ -5,6 +5,7 @@ import '../api/models.dart';
 import '../state/planner_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/notebook_icon.dart';
 import '../widgets/planner_dialogs.dart';
 import '../widgets/planner_widgets.dart';
 
@@ -12,7 +13,8 @@ import '../widgets/planner_widgets.dart';
 class PlannerScreen extends StatefulWidget {
   final PlannerStore? store;
   final int initialTab;
-  const PlannerScreen({super.key, this.store, this.initialTab = 0});
+  final String? initialCourse; // open filtered to one notebook
+  const PlannerScreen({super.key, this.store, this.initialTab = 0, this.initialCourse});
 
   @override
   State<PlannerScreen> createState() => _PlannerScreenState();
@@ -21,7 +23,7 @@ class PlannerScreen extends StatefulWidget {
 class _PlannerScreenState extends State<PlannerScreen> with SingleTickerProviderStateMixin {
   late final PlannerStore store = widget.store ?? PlannerStore();
   late final TabController _tabs = TabController(length: 3, vsync: this, initialIndex: widget.initialTab);
-  String? _course; // filter: notebook id, or null for every course
+  late String? _course = widget.initialCourse; // filter: notebook id, or null for every course
   bool _showDone = false;
 
   @override
@@ -160,7 +162,7 @@ class _CourseFilter extends StatelessWidget {
           for (final c in store.courses) ...[
             const SizedBox(width: 8),
             ChoiceChip(
-              avatar: Text(c.emoji ?? '📓'),
+              avatar: NotebookIcon(c, size: 14),
               label: Text(c.title, overflow: TextOverflow.ellipsis),
               selected: selected == c.id,
               onSelected: (_) => onSelected(selected == c.id ? null : c.id),

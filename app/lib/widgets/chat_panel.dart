@@ -13,6 +13,7 @@ import 'chat_attachments.dart';
 import 'common.dart';
 import 'configure_chat_dialog.dart';
 import 'markdown.dart';
+import 'notebook_icon.dart';
 import 'rich_content.dart';
 
 /// Chat column (UI-SPEC §3.4) with ChatGPT/Claude-style threads, thinking, incognito and personalisation.
@@ -189,7 +190,7 @@ class _ChatPanelState extends State<ChatPanel> {
     final items = <Widget>[
       const SizedBox(height: 16),
       if (fresh) ...[
-        Text(nb.emoji ?? '📓', style: const TextStyle(fontSize: 40)),
+        Align(alignment: Alignment.centerLeft, child: NotebookIcon(nb, size: 40)),
         const SizedBox(height: 12),
         Text(
           nb.title,

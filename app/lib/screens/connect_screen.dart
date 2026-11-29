@@ -14,7 +14,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
-  final _url = TextEditingController(text: Api.I.baseUrl.isEmpty ? 'http://localhost:8000' : Api.I.baseUrl);
+  final _url = TextEditingController(text: Api.I.baseUrl.isEmpty ? 'https://140-245-117-48.sslip.io' : Api.I.baseUrl);
   final _token = TextEditingController();
   String? _error;
   bool _busy = false;

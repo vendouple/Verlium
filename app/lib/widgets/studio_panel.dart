@@ -91,8 +91,8 @@ class StudioPanel extends StatelessWidget {
           child: Center(
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: v.textStrong,
-                foregroundColor: v.bg,
+                backgroundColor: v.primary,
+                foregroundColor: Colors.white,
                 minimumSize: const Size(0, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 20),
               ),

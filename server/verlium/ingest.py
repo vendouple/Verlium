@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -56,10 +57,73 @@ async def _extract(src: dict) -> extract.Extracted:
         return await extract.from_url(src["url"])
     data = blobs.get(src["blob_key"])
     if kind == "pdf":
-        return extract.from_pdf(data)
+        ex = extract.from_pdf(data)
+        return await _ocr_scanned(data, ex)
     if kind in ("text", "markdown"):
         return extract.from_text(data)
     raise ValueError(f"Unsupported source type: {kind}")
+
+
+OCR_CONCURRENCY = 4
+
+
+async def _ocr_scanned(data: bytes, ex: extract.Extracted) -> extract.Extracted:
+    """Scanned PDFs have no text layer: read those pages with the Vision model, then carry on to embeddings.
+
+    Only the Vision model, never the chat model: a scanned book is hundreds of calls, so it should be a cheap one."""
+    todo = extract.scanned_pages(ex)
+    if not todo:
+        return ex
+    vision = await get_role("vision", fallback_to_chat=False)
+    if not vision:
+        raise ValueError(f"{len(todo)} page(s) of this PDF are scanned images. Set a Vision model in "
+                         "Settings → Models to read them.")
+    report(f"{len(todo)} of {len(ex.page_texts)} page(s) are scanned images; reading them with "
+           f"{vision.model_id}", progress=6)
+    client = vision.client()
+    done, failed, out = 0, 0, {}
+    gate = asyncio.Semaphore(OCR_CONCURRENCY)
+
+    async def read(i: int) -> None:
+        nonlocal done, failed
+        async with gate:
+            try:
+                img = await asyncio.to_thread(extract.render_page, data, i)
+                uri = "data:image/jpeg;base64," + base64.b64encode(img).decode()
+                msgs = [{"role": "user", "content": [{"type": "text", "text": extract.OCR_PROMPT},
+                                                     {"type": "image_url", "image_url": {"url": uri}}]}]
+                opts = {"temperature": 0, "max_tokens": vision.params.get("max_tokens") or 4000,
+                        "reasoning_effort": vision.params.get("reasoning_effort")}
+                for attempt in range(3):  # gateways rate-limit long runs of calls; back off and retry
+                    try:
+                        r = await client.chat(vision.model_id, msgs, **opts)
+                        break
+                    except ProviderError as e:
+                        if attempt == 2:
+                            raise
+                        if e.status in (400, 422):  # model rejects temperature or reasoning effort
+                            opts = {"max_tokens": opts["max_tokens"]}
+                        else:
+                            await asyncio.sleep(5 * (attempt + 1))
+                text = r["content"].strip()
+                if text.startswith("```"):
+                    text = re.sub(r"^```\w*\n?|\n?```$", "", text).strip()
+                out[i] = text
+            except Exception as e:  # one bad page shouldn't sink a 700-page book
+                failed += 1
+                log.warning("OCR failed on page %d: %s", i + 1, e)
+                if failed == 1:
+                    report(f"Couldn't read page {i + 1}: {str(e)[:200]}", "warn")
+            done += 1
+            if done == 1 or done % 10 == 0 or done == len(todo):
+                report(f"Read {done}/{len(todo)} scanned page(s)", "debug", progress=6 + 9 * done / len(todo))
+
+    await asyncio.gather(*(read(i) for i in todo))
+    if failed:
+        report(f"{failed} scanned page(s) couldn't be read and were skipped", "warn")
+    if failed == len(todo):
+        raise ValueError(f"This PDF is a scan and {vision.model_id} couldn't read its pages")
+    return extract.with_pages(ex, out)
 
 
 async def _source_guide(text: str, title_hint: str | None) -> dict:

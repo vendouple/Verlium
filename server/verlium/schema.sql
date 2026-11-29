@@ -347,3 +347,10 @@ BEGIN :NEW.change_seq := vl_change_seq.NEXTVAL; :NEW.updated_at := SYSTIMESTAMP;
 CREATE OR REPLACE TRIGGER planner_items_seq BEFORE INSERT OR UPDATE ON planner_items FOR EACH ROW
 BEGIN :NEW.change_seq := vl_change_seq.NEXTVAL; :NEW.updated_at := SYSTIMESTAMP; END;
 /
+
+-- Notebook icon: an uploaded picture (small WEBP, stored in the database) instead of the emoji.
+-- icon_rev > 0 means there is one; it changes on every upload so clients can cache by URL.
+ALTER TABLE notebooks ADD (icon_image BLOB)
+/
+ALTER TABLE notebooks ADD (icon_rev NUMBER DEFAULT 0)
+/

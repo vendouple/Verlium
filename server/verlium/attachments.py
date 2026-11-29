@@ -231,7 +231,8 @@ async def build_input(chat_cfg: RoleConfig, atts: list[dict[str, Any]],
     for lbl, uri in images:
         content += [{"type": "text", "text": lbl}, {"type": "image_url", "image_url": {"url": uri}}]
     r = await vision.client().chat(vision.model_id, [{"role": "user", "content": content}],
-                                   max_tokens=vision.params.get("max_tokens") or 4000)
+                                   max_tokens=vision.params.get("max_tokens") or 4000,
+                                   reasoning_effort=vision.params.get("reasoning_effort"))
     desc = r["content"].strip()
     for a in atts:
         await db.execute("UPDATE chat_attachments SET description=:d WHERE id=:id", {"id": a["id"], "d": desc})

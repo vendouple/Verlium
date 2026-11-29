@@ -17,7 +17,10 @@ class ModelsScreen extends StatefulWidget {
 
 const roleInfo = <String, (String, String, IconData)>{
   'chat': ('Chat', 'Answers questions and writes Studio content. Required.', Icons.chat_bubble_outline),
-  'vision': ('Vision', 'Reads images and scanned pages. Leave empty to reuse the chat model.', Icons.visibility_outlined),
+  'vision': ('Vision',
+      'Reads images in chat and scanned PDF pages (one call per page, so a cheap model is best). Scanned PDFs '
+          'need this set; chat images fall back to the chat model.',
+      Icons.visibility_outlined),
   'embeddings': ('Embeddings', 'Finds relevant passages in large notebooks.', Icons.hub_outlined),
   'tts': ('Text to speech', 'Voices for Audio and Video Overviews (two hosts).', Icons.record_voice_over_outlined),
   'stt': ('Speech to text', 'Transcribes audio sources and voice questions.', Icons.mic_none_rounded),
@@ -72,6 +75,22 @@ class _ModelsScreenState extends State<ModelsScreen> {
                     constraints: const BoxConstraints(maxWidth: 820),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       if (_error != null) ErrorBox(message: _error!, onRetry: _load),
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: v.tonal, borderRadius: BorderRadius.circular(12)),
+                        child: Row(children: [
+                          Icon(Icons.cloud_done_outlined, size: 20, color: v.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                                'Saved in your Verlium database on ${Uri.tryParse(Api.I.baseUrl)?.host ?? 'the server'}. '
+                                'Every device connected to this server uses these keys and models; nothing to set '
+                                'up again.',
+                                style: vText(13, 18, color: v.textStrong)),
+                          ),
+                        ]),
+                      ),
                       Row(children: [
                         Text('Providers', style: vText(22, 28, color: v.textTitle)),
                         const Spacer(),
@@ -315,12 +334,34 @@ class _RoleCardState extends State<_RoleCard> {
         ),
       );
 
+  /// Reasoning effort for a role's own calls (e.g. Vision reading scanned pages). Auto = the model's default.
+  Widget _effort() => SizedBox(
+        width: 180,
+        child: DropdownButtonFormField<String?>(
+          initialValue: _params['reasoning_effort'] as String?,
+          isDense: true,
+          decoration: const InputDecoration(labelText: 'Reasoning effort', isDense: true),
+          items: const [
+            DropdownMenuItem(value: null, child: Text('Auto')),
+            DropdownMenuItem(value: 'none', child: Text('Off')),
+            DropdownMenuItem(value: 'low', child: Text('Low')),
+            DropdownMenuItem(value: 'medium', child: Text('Medium')),
+            DropdownMenuItem(value: 'high', child: Text('High')),
+          ],
+          onChanged: (e) => setState(() {
+            _dirty = true;
+            e == null ? _params.remove('reasoning_effort') : _params['reasoning_effort'] = e;
+          }),
+        ),
+      );
+
   List<Widget> _roleFields() => switch (widget.role) {
         'chat' => [
             _num('context_window', 'Context window (tokens)', hint: 128000),
             _num('max_tokens', 'Max output tokens', hint: 4096),
             _num('temperature', 'Temperature', hint: 1),
           ],
+        'vision' => [_effort(), _num('max_tokens', 'Max output tokens', hint: 4000)],
         'embeddings' => [_num('dimensions', 'Dimensions (optional)')],
         'tts' => [_str('voice_a', 'Host A voice', hint: 'onyx'), _str('voice_b', 'Host B voice', hint: 'nova')],
         'stt' => [_str('language', 'Language (optional)', hint: 'en')],

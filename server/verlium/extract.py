@@ -13,20 +13,53 @@ class Extracted:
     title: str | None = None
     # (char_offset, page_number) markers, ascending; used to tag chunks with a page
     pages: list[tuple[int, int]] = field(default_factory=list)
+    # PDFs only: the text of each page, so scanned pages can be filled in by OCR
+    page_texts: list[str] = field(default_factory=list)
+
+
+def _join_pages(texts: list[str], title: str | None) -> Extracted:
+    pages, offset = [], 0
+    for i, t in enumerate(texts, start=1):
+        pages.append((offset, i))
+        offset += len(t) + 2
+    return Extracted("\n\n".join(texts), title, pages, list(texts))
 
 
 def from_pdf(data: bytes) -> Extracted:
     import pymupdf
 
-    parts, pages, offset = [], [], 0
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         title = (doc.metadata or {}).get("title") or None
-        for i, page in enumerate(doc, start=1):
-            t = page.get_text("text").strip()
-            pages.append((offset, i))
-            parts.append(t)
-            offset += len(t) + 2
-    return Extracted("\n\n".join(parts), title, pages)
+        texts = [page.get_text("text").strip() for page in doc]
+    return _join_pages(texts, title)
+
+
+# A page with less text than this is treated as a scan (page numbers and running heads can survive
+# scanning as a few characters of text).
+MIN_PAGE_CHARS = 40
+OCR_DPI = 150
+OCR_PROMPT = (
+    "Transcribe this scanned page exactly. Output only the page's content as Markdown: keep headings, lists "
+    "and tables; write every equation, matrix and symbol in LaTeX ($...$ inline, $$...$$ for display). "
+    "Describe any diagram in one short line in [brackets]. No commentary. If the page is blank, output nothing."
+)
+
+
+def scanned_pages(ex: Extracted) -> list[int]:
+    """0-based indexes of PDF pages that have (almost) no text layer."""
+    return [i for i, t in enumerate(ex.page_texts) if len(t) < MIN_PAGE_CHARS]
+
+
+def render_page(data: bytes, index: int, dpi: int = OCR_DPI) -> bytes:
+    """One page as a greyscale JPEG, rendered on demand so a long scan never sits in memory as images."""
+    import pymupdf
+
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        return doc[index].get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY).tobytes("jpeg", jpg_quality=80)
+
+
+def with_pages(ex: Extracted, replaced: dict[int, str]) -> Extracted:
+    return _join_pages([replaced.get(i, t) for i, t in enumerate(ex.page_texts)], ex.title)
 
 
 def from_text(data: bytes) -> Extracted:

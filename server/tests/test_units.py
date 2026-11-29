@@ -191,3 +191,22 @@ def test_build_messages_with_images():
     content = msgs[-1]["content"]
     assert content[0]["type"] == "text" and "ATTACHED VISUALS" in content[0]["text"]
     assert content[1]["image_url"]["url"].startswith("data:image/jpeg")
+
+
+def test_scanned_pdf_pages_are_found_and_rendered():
+    import pymupdf
+
+    from verlium import extract
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "A page with a real text layer, long enough to count as text.")
+    scan = doc.new_page()
+    scan.draw_rect(pymupdf.Rect(72, 72, 300, 200), fill=(0, 0, 0))  # no text, like a scanned image
+    data = doc.tobytes()
+
+    ex = extract.from_pdf(data)
+    assert extract.scanned_pages(ex) == [1]
+    assert extract.render_page(data, 1)[:2] == b"\xff\xd8"  # JPEG
+    filled = extract.with_pages(ex, {1: "Gaussian elimination"})
+    assert filled.text.endswith("Gaussian elimination")
+    assert filled.pages[1] == (len(ex.page_texts[0]) + 2, 2)

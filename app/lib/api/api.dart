@@ -48,6 +48,24 @@ class Api {
     await _storage.write(key: 'api_token', value: _token);
   }
 
+  /// Points the app at another server, keeping the current token unless a new one is given.
+  /// Returns null on success, or the error; on error the previous server and token are kept.
+  Future<String?> switchServer(String url, {String? token}) async {
+    final oldUrl = baseUrl, oldToken = _token;
+    baseUrl = url.trim().replaceAll(RegExp(r'/+$'), '');
+    _token = (token ?? _token).trim();
+    try {
+      await health();
+      await get('/notebooks'); // verifies the token
+    } catch (e) {
+      baseUrl = oldUrl;
+      _token = oldToken;
+      return e.toString();
+    }
+    await save(baseUrl, _token);
+    return null;
+  }
+
   Future<void> signOut() async {
     _token = '';
     await _storage.delete(key: 'api_token');
@@ -85,8 +103,9 @@ class Api {
     return _decode(r) as Map<String, dynamic>;
   }
 
-  Future<dynamic> upload(String path, String filename, Uint8List bytes, {Map<String, String>? fields}) async {
-    final req = http.MultipartRequest('POST', _u(path))
+  Future<dynamic> upload(String path, String filename, Uint8List bytes,
+      {Map<String, String>? fields, String method = 'POST'}) async {
+    final req = http.MultipartRequest(method, _u(path))
       ..headers['Authorization'] = 'Bearer $_token'
       ..fields.addAll(fields ?? {})
       ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));

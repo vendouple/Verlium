@@ -7,6 +7,7 @@ import '../state/planner_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
+import '../widgets/notebook_icon.dart';
 import '../widgets/planner_widgets.dart';
 import '../widgets/settings_menu.dart';
 import '../widgets/update_banner.dart';
@@ -76,6 +77,16 @@ class _HomeScreenState extends State<HomeScreen> {
     if (t == null || t.trim().isEmpty) return;
     await Api.I.patch('/notebooks/${nb.id}', {'title': t.trim()});
     _load();
+  }
+
+  Future<void> _icon(Notebook nb) async {
+    if (await pickNotebookIcon(context, nb) != null) _load();
+  }
+
+  Future<void> _coursePlanner(Notebook nb) async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => PlannerScreen(store: _planner, initialCourse: nb.id)));
+    _planner.load();
   }
 
   Future<void> _delete(Notebook nb) async {
@@ -193,7 +204,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           SizedBox(
                             width: cardW,
                             child: _NotebookCard(
-                                nb: nb, onOpen: () => _open(nb), onRename: () => _rename(nb), onDelete: () => _delete(nb)),
+                                nb: nb,
+                                onOpen: () => _open(nb),
+                                onRename: () => _rename(nb),
+                                onIcon: () => _icon(nb),
+                                onPlanner: () => _coursePlanner(nb),
+                                onDelete: () => _delete(nb)),
                           ),
                       ]);
                     })
@@ -202,10 +218,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        leading: Text(nb.emoji ?? '📓', style: const TextStyle(fontSize: 24)),
+                        leading: NotebookIcon(nb, size: 24),
                         title: Text(nb.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: vText(15, 20)),
                         subtitle: Text(_meta(nb), style: vText(12, 16, color: v.textMuted)),
-                        trailing: _NotebookMenu(onRename: () => _rename(nb), onDelete: () => _delete(nb)),
+                        trailing: _NotebookMenu(
+                            onRename: () => _rename(nb),
+                            onIcon: () => _icon(nb),
+                            onPlanner: () => _coursePlanner(nb),
+                            onDelete: () => _delete(nb)),
                         onTap: () => _open(nb),
                       ),
                 ],
@@ -252,8 +272,14 @@ class _NewCard extends StatelessWidget {
 
 class _NotebookCard extends StatelessWidget {
   final Notebook nb;
-  final VoidCallback onOpen, onRename, onDelete;
-  const _NotebookCard({required this.nb, required this.onOpen, required this.onRename, required this.onDelete});
+  final VoidCallback onOpen, onRename, onIcon, onPlanner, onDelete;
+  const _NotebookCard(
+      {required this.nb,
+      required this.onOpen,
+      required this.onRename,
+      required this.onIcon,
+      required this.onPlanner,
+      required this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -272,10 +298,15 @@ class _NotebookCard extends StatelessWidget {
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text(nb.emoji ?? '📓', style: const TextStyle(fontSize: 36)),
+                  child: NotebookIcon(nb, size: 36),
                 ),
                 const Spacer(),
-                _NotebookMenu(onRename: onRename, onDelete: onDelete),
+                IconButton(
+                  tooltip: 'Planner',
+                  onPressed: onPlanner,
+                  icon: Icon(Icons.checklist_rounded, color: v.iconMuted),
+                ),
+                _NotebookMenu(onRename: onRename, onIcon: onIcon, onPlanner: onPlanner, onDelete: onDelete),
               ]),
               const Spacer(),
               Padding(
@@ -296,15 +327,22 @@ class _NotebookCard extends StatelessWidget {
 }
 
 class _NotebookMenu extends StatelessWidget {
-  final VoidCallback onRename, onDelete;
-  const _NotebookMenu({required this.onRename, required this.onDelete});
+  final VoidCallback onRename, onIcon, onPlanner, onDelete;
+  const _NotebookMenu({required this.onRename, required this.onIcon, required this.onPlanner, required this.onDelete});
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<String>(
         icon: Icon(Icons.more_vert, color: context.v.iconMuted),
-        onSelected: (v) => v == 'rename' ? onRename() : onDelete(),
+        onSelected: (v) => switch (v) {
+          'rename' => onRename(),
+          'icon' => onIcon(),
+          'planner' => onPlanner(),
+          _ => onDelete(),
+        },
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'rename', child: MenuRow(Icons.edit_outlined, 'Edit title')),
+          PopupMenuItem(value: 'icon', child: MenuRow(Icons.emoji_emotions_outlined, 'Change icon')),
+          PopupMenuItem(value: 'planner', child: MenuRow(Icons.checklist_rounded, 'Planner and to-dos')),
           PopupMenuItem(value: 'delete', child: MenuRow(Icons.delete_outline, 'Delete')),
         ],
       );

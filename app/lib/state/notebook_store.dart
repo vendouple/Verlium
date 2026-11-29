@@ -154,6 +154,11 @@ class NotebookStore extends ChangeNotifier {
   }
 
   // ---- notebook ------------------------------------------------------------
+  void setNotebook(Notebook nb) {
+    notebook = nb;
+    notifyListeners();
+  }
+
   Future<void> rename(String title) async {
     notebook = Notebook.fromJson(await Api.I.patch('/notebooks/$id', {'title': title}));
     notifyListeners();
