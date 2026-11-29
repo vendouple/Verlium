@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -36,9 +38,9 @@ android {
     //   2. app/android/key.properties (local): storeFile, storePassword, keyAlias, keyPassword
     // Neither present: release builds use the debug key, which differs per machine, so such an APK
     // can't update an installed release. Both key.properties and keystores are git-ignored.
-    val keyProps = java.util.Properties()
+    val keyProps = Properties()
     val keyPropsFile = rootProject.file("key.properties")
-    if (keyPropsFile.exists()) keyPropsFile.inputStream().use { keyProps.load(it) }
+    if (keyPropsFile.exists()) keyPropsFile.inputStream().use { stream -> keyProps.load(stream) }
     // Trimmed: secrets set through a pipe can end in a stray CR/LF.
     fun signing(env: String, prop: String): String? =
         System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() } ?: keyProps.getProperty(prop)?.trim()?.takeIf { it.isNotEmpty() }
