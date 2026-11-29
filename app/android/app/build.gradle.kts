@@ -29,24 +29,43 @@ android {
         versionName = flutter.versionName
     }
 
-    // CI signs releases with one fixed key (GitHub secrets), so each new APK installs over the last.
-    // Locally, without those variables, release builds fall back to the debug key.
-    val releaseStore = System.getenv("ANDROID_KEYSTORE_PATH")
+    // Release APKs must always be signed with the same key, or Android refuses to install a new one
+    // over the old ("app not installed" / signature conflict). The key comes from, in order:
+    //   1. env vars (CI): ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+    //      ANDROID_KEY_PASSWORD (defaults to the store password)
+    //   2. app/android/key.properties (local): storeFile, storePassword, keyAlias, keyPassword
+    // Neither present: release builds use the debug key, which differs per machine, so such an APK
+    // can't update an installed release. Both key.properties and keystores are git-ignored.
+    val keyProps = java.util.Properties()
+    val keyPropsFile = rootProject.file("key.properties")
+    if (keyPropsFile.exists()) keyPropsFile.inputStream().use { keyProps.load(it) }
+    fun signing(env: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+
+    val storePath = signing("ANDROID_KEYSTORE_PATH", "storeFile")
+    val storePass = signing("ANDROID_KEYSTORE_PASSWORD", "storePassword")
     signingConfigs {
-        if (releaseStore != null) {
+        if (storePath != null && storePass != null) {
             create("release") {
-                storeFile = file(releaseStore)
-                storeType = "pkcs12"
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "verlium"
-                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                // Relative paths in key.properties resolve against app/android/.
+                storeFile = rootProject.file(storePath)
+                storePassword = storePass
+                keyAlias = signing("ANDROID_KEY_ALIAS", "keyAlias") ?: "verlium"
+                keyPassword = signing("ANDROID_KEY_PASSWORD", "keyPassword") ?: storePass
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val release = signingConfigs.findByName("release")
+            if (release == null) {
+                logger.warn(
+                    "WARNING: no release keystore (env ANDROID_KEYSTORE_* or android/key.properties); " +
+                        "signing the release APK with the DEBUG key. It will not install over a released build."
+                )
+            }
+            signingConfig = release ?: signingConfigs.getByName("debug")
         }
     }
 }

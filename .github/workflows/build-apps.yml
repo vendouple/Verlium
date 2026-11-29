@@ -6,6 +6,9 @@
 #                              users must uninstall to get updates)
 #   ANDROID_KEYSTORE_PASSWORD  its password
 #   ANDROID_KEY_ALIAS          key alias (default "verlium")
+#   ANDROID_KEY_PASSWORD       optional; the key's password if it differs from the store password
+# Without the keystore secret the Android job fails rather than publish a debug-signed APK, which
+# would not install over earlier releases. versionCode is the run number, so it always goes up.
 name: Build apps
 
 on:
@@ -73,13 +76,15 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
           else
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a throwaway debug key and won't update over earlier installs."
+            echo "::error::No ANDROID_KEYSTORE_BASE64 secret. A debug-signed APK can't update installed releases, so it isn't built. See docs/SETUP.md (Android release signing)."
+            exit 1
           fi
       - name: Build APK
         working-directory: app
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get
           flutter build apk --release \
@@ -88,6 +93,18 @@ jobs:
             --dart-define=APP_VERSION=${{ needs.version.outputs.name }} \
             --dart-define=APP_LABEL=${{ needs.version.outputs.label }}
           mv build/app/outputs/flutter-apk/app-release.apk build/verlium-android.apk
+      - name: Check APK signature
+        working-directory: app
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs build/verlium-android.apk)
+          echo "$certs"
+          if echo "$certs" | grep -q "CN=Android Debug"; then
+            echo "::error::The APK is signed with a debug key; check the keystore secrets."
+            exit 1
+          fi
+          # Same key every build: this fingerprint must never change between releases.
+          echo "::notice::Signing cert $(echo "$certs" | grep -m1 'SHA-256 digest')"
       - uses: actions/upload-artifact@v4
         with:
           name: android

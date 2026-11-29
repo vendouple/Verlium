@@ -20,6 +20,8 @@ app/android/local.properties
 app/android/key.properties
 *.jks
 *.keystore
+*.p12
+*.p12.base64.txt
 # IDE
 .idea/
 .vscode/

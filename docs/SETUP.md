@@ -91,15 +91,44 @@ release tagged `v<version>-build.<run number>`. The apps check the latest releas
 Settings → Check for updates). Windows downloads the installer, runs it silently and reopens; Android
 opens the APK download for the system installer.
 
-Android updates only install over the previous version when every APK is signed with the same key. Add
-these repository secrets once (Settings → Secrets and variables → Actions); without them CI signs with a
-throwaway key:
+### Android release signing
 
-- `ANDROID_KEYSTORE_BASE64`: the base64 of the PKCS12 keystore
-- `ANDROID_KEYSTORE_PASSWORD`
+Android only installs an update over the installed app when both are signed with the same key and the
+new `versionCode` is higher. CI sets `versionCode` to the workflow run number, so it always goes up; the
+key comes from these repository secrets (Settings → Secrets and variables → Actions):
+
+- `ANDROID_KEYSTORE_BASE64`: the base64 of the PKCS12 release keystore
+- `ANDROID_KEYSTORE_PASSWORD`: its password
 - `ANDROID_KEY_ALIAS`: `verlium`
+- `ANDROID_KEY_PASSWORD` (optional): only if the key's password differs from the store password
 
-Keep a private backup of the keystore. Never commit it.
+Without `ANDROID_KEYSTORE_BASE64` the Android job fails instead of publishing a debug-signed APK (each CI
+runner has its own debug key, which is what broke updates before). The "Check APK signature" step prints
+the certificate's SHA-256; it must be the same on every release.
+
+Make a keystore once (keep a private backup: if it is lost, every user has to uninstall to update again):
+
+```
+keytool -genkeypair -v -storetype PKCS12 -keystore verlium-release.p12 -alias verlium -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Verlium"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("verlium-release.p12")) | Set-Content -NoNewline verlium-release.p12.base64.txt
+```
+
+To sign local release builds with the same key, create `app/android/key.properties` (git-ignored, like
+`*.p12`, `*.jks` and `*.keystore`):
+
+```
+storeFile=C:/path/to/verlium-release.p12
+storePassword=...
+keyAlias=verlium
+keyPassword=...
+```
+
+Without it, `flutter build apk --release` warns and signs with your machine's debug key.
+
+**Phones with an older build must uninstall once.** Releases built before the secrets were added were
+signed with a different throwaway key each time, and Android can't change an installed app's signing key
+in place. Uninstall Verlium, then install the latest APK from the releases page; updates install normally
+from then on. (Uninstalling clears the app's stored server URL and token, so enter them again.)
 
 ## Building the Windows app
 
