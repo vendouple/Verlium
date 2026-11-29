@@ -6,7 +6,8 @@ import '../theme.dart';
 Future<void> showConfigureChat(BuildContext context, NotebookStore store) =>
     showDialog(context: context, builder: (_) => _ConfigureChatDialog(store: store));
 
-/// Configure Chat (UI-SPEC §3.4): goal Default / Learning Guide / Custom (10,000 chars) + response length.
+/// Configure Chat (UI-SPEC §3.4): goal Default / Learning Guide / Custom (10,000 chars). There is no length
+/// setting: answers are as long as the question needs.
 class _ConfigureChatDialog extends StatefulWidget {
   final NotebookStore store;
   const _ConfigureChatDialog({required this.store});
@@ -18,12 +19,11 @@ class _ConfigureChatDialog extends StatefulWidget {
 class _ConfigureChatDialogState extends State<_ConfigureChatDialog> {
   late final cfg = widget.store.notebook!.chatConfig;
   late String _goal = cfg['goal'] ?? 'default';
-  late String _length = cfg['length'] ?? 'default';
   late final _custom = TextEditingController(text: cfg['custom_prompt'] ?? '');
 
   static const goals = {
-    'default': ('Default', 'Best for general purpose research and brainstorming tasks.'),
-    'learning_guide': ('Learning Guide', 'Best for educational content, helping you grasp new concepts and skills efficiently.'),
+    'default': ('Default', 'Works out what you need: worked solutions, explanations, quick answers or summaries.'),
+    'learning_guide': ('Learning Guide', 'Same full answers, plus a short practice question at the end to check your understanding.'),
     'custom': ('Custom', 'Write your own instructions for how the chat should behave.'),
   };
 
@@ -70,11 +70,6 @@ class _ConfigureChatDialogState extends State<_ConfigureChatDialog> {
                     hintText: 'e.g. Act as a debate coach. Challenge my arguments using the sources.'),
               ),
             ],
-            const SizedBox(height: 20),
-            Text('Choose your response length', style: vText(16, 20, weight: FontWeight.w500, color: v.textStrong)),
-            const SizedBox(height: 12),
-            _segment(_length, const {'default': 'Default', 'longer': 'Longer', 'shorter': 'Shorter'},
-                (l) => setState(() => _length = l)),
             const SizedBox(height: 24),
             Align(
               alignment: Alignment.centerRight,
@@ -82,7 +77,6 @@ class _ConfigureChatDialogState extends State<_ConfigureChatDialog> {
                 onPressed: () async {
                   await widget.store.setChatConfig({
                     'goal': _goal,
-                    'length': _length,
                     if (_goal == 'custom') 'custom_prompt': _custom.text,
                   });
                   if (context.mounted) Navigator.pop(context);

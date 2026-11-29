@@ -127,10 +127,32 @@ step 2, chat actions). Keep tight memory and time limits on the 1 GB VPS.
 | D. Maths check | Done: `server/verlium/mathcheck.py`, a `check_maths` tool (SymPy) the chat model can call up to 3 times per answer. Expressions are validated, every name becomes a symbol or an allowed function, and it runs in a separate process with CPU, memory and time limits. Models that reject tools are retried without them. Shown in the answer's steps as "Checked the maths" |
 | E. Comparison | Partly: `server/verlium/style_check.py` flags maths in bullets, chained steps and a missing boxed answer; `app/test/chat_style_test.dart` lays out a sample LU answer at desktop and phone widths and, with `VERLIUM_SHOTS=1 flutter test test/chat_style_test.dart --update-goldens`, saves screenshots to `app/test/shots/` (not committed) |
 
+### Content pass (1.2.0)
+
+Real use showed the styling matched but the content didn't: the same model gave a study-guide overview
+(summary, "Idea | What to remember" table, flowchart, "(Attachment 1)" citations) where ChatGPT worked
+each question ("Question 1 → Given: → Step 1: Solve Ly = b → ordinary equations"). The causes and the plan
+are in `reports/Matching ChatGPT answer content.md`. Changes:
+
+- The prompt now makes Verlium a tutor that silently picks the answer shape: Solve, Explain, Quick or
+  Overview, and matches the subject (maths, essays, languages, code, concepts). There is no study mode;
+  Learning Guide only adds a practice question at the end.
+- A `WORKED` block and one neutral worked example (a 2×2 system) set the Question / Given / Steps /
+  Answer / Check layout. The LU examples the model used to copy are gone.
+- Citations only for excerpts actually used; attached photos are never cited. The question comes before
+  the excerpts. Tables only for comparisons.
+- The widget kit is only sent when the question asks for something interactive or visual.
+- Response length is removed. Chat calls send no `max_tokens`, and default to `reasoning_effort` and
+  `verbosity` "high" (dropped automatically for models or gateways that reject them).
+- Images go to the model at 2048 px, quality 92. Table columns flex so cells wrap.
+
 ### Still to do
 
 - Ask Verlium the LU, projectile and Chinese questions once the server is on the VPS, compare with the
   screenshots in `docs/ui/chat-style-refs/`, and tune the prompt (smaller models may need fewer rules).
+  Run the A/B check in the report against ChatGPT, including a non-maths question.
+- Check on the VPS: the chat role's saved params, this notebook's `chat_config`, and stored memories,
+  which go into every prompt and may still carry the old style.
 - Check which configured chat models accept tools; `NO_TOOLS` remembers the ones that don't until restart.
 - A light-theme pass of ChatGPT's interactive blocks and a short video of the projectile animation would
   help refine the kit.

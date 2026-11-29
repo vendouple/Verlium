@@ -18,7 +18,7 @@
 | **Source selection** | Checkboxes scope which sources the chat and outputs use. | P0 |
 | **Source guide** | When a source is added, it gets an auto summary, key topics and suggested questions. | P0 |
 | **Chat** | Answers are grounded only in the sources, with inline numbered citations. Hovering or clicking a citation jumps to the exact passage. History persists. | P0 |
-| **Configure chat** | Goal: Default, Learning guide, or Custom (a prompt of about 300 chars). Length: Default, Shorter, or Longer. | P0 |
+| **Configure chat** | Goal: Default, Learning guide, or Custom (a prompt of about 300 chars). Length: Default, Shorter, or Longer (Verlium dropped length in 1.2.0; answers follow the task). | P0 |
 | **Notes** | Save a chat reply as a note, write your own notes, and convert a note into a source. | P0 |
 | **Discover / Fast Research / Deep Research** | Web search for new sources. Deep Research runs in the background, writes a report, and imports the report plus its cited sources. | P2 (needs a search API) |
 | **Audio Overview** | A two-host "podcast". Formats: Deep Dive, Brief, Critique, Debate. Length: short, default or long. Supports 80+ languages and custom steering instructions. **Interactive mode** lets you interrupt the hosts with a question. | P1 (P3 for interactive) |

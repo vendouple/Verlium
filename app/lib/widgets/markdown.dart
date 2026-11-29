@@ -72,7 +72,9 @@ class VMarkdown extends StatelessWidget {
         tableBody: cell,
         tableHeadAlign: TextAlign.left,
         tableBorder: TableBorder(horizontalInside: BorderSide(color: v.hairline)),
-        tableColumnWidth: const IntrinsicColumnWidth(),
+        // Flex columns keep the table inside the answer width so long cells wrap. Intrinsic widths made
+        // flutter_markdown_plus put the table in a sideways scroller with cells cut off.
+        tableColumnWidth: const FlexColumnWidth(),
         tableCellsPadding: const EdgeInsets.fromLTRB(0, 8, 20, 8),
         tableHeadCellsPadding: const EdgeInsets.fromLTRB(0, 8, 20, 8),
         tablePadding: const EdgeInsets.symmetric(vertical: 4),

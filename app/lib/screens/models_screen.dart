@@ -378,7 +378,8 @@ class _RoleCardState extends State<_RoleCard> {
   List<Widget> _roleFields() => switch (widget.role) {
         'chat' => [
             _num('context_window', 'Context window (tokens)', hint: 128000),
-            _num('max_tokens', 'Max output tokens', hint: 4096),
+            // Not sent as a cap (answers are as long as they need); it only reserves room when sources are packed.
+            _num('max_tokens', 'Room to keep for the answer (tokens)', hint: 16000),
             _num('temperature', 'Temperature', hint: 1),
           ],
         'vision' => [_effort(), _num('max_tokens', 'Max output tokens', hint: 4000)],

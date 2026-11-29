@@ -9,18 +9,49 @@ from verlium import mathcheck, rag
 from verlium.style_check import lint_answer
 
 
-def test_prompt_has_style_maths_and_kit():
+def test_prompt_routes_and_works_solutions():
     p = rag.system_prompt({})
-    for needle in ("one idea per line", "\\boxed", "```matrix", "```compare", "```flow", "V.slider", "V.play"):
-        assert needle in p
-    assert "```widget" in p and "V.plot" in p
-    # visuals off drops the visual and kit docs but keeps the writing style
-    off = rag.system_prompt({"visuals": False})
-    assert "V.slider" not in off and "one idea per line" in off
+    # a tutor that picks the answer shape itself, not a citing research assistant
+    assert p.startswith("You are Verlium, a warm, patient tutor")
+    assert "research assistant" not in p and "Ground every factual statement" not in p
+    for needle in ("Solve:", "Explain:", "Quick:", "Overview:", "Match the subject", "## Question 1", "**Given:**",
+                   "### Step 1: Solve Ly = b", "ordinary equations", "**Answer:**", "never cite them", "\\boxed"):
+        assert needle in p, needle
+    # tables only for comparisons; no length setting left anywhere
+    assert "Summaries, comparisons and vocab go in a Markdown table" not in p
+    assert "There is no length limit" in p and not hasattr(rag, "LENGTHS")
+    assert rag.system_prompt({"length": "shorter"}) == p
+    # the prompt's examples aren't the LU material users ask about, so the model can't just copy them
+    for lu in ("Lower triangular", "A = LU", "Forward substitution", "Back substitution\nSolve Ux"):
+        assert lu not in p
+
+
+def test_widget_kit_only_when_asked():
+    plain = rag.system_prompt({}, question="Solve questions 1-10")
+    assert "```matrix" in plain and "V.slider" not in plain and "don't write one here" in plain
+    asked = rag.system_prompt({}, question="Make an interactive graph of projectile motion")
+    assert "V.slider" in asked and "V.play" in asked and "V.plot" in asked
+    off = rag.system_prompt({"visuals": False}, question="interactive graph")
+    assert "V.slider" not in off and "```matrix" not in off and "**Given:**" in off
+
+
+def test_learning_guide_never_withholds():
+    p = rag.system_prompt({"goal": "learning_guide"})
+    assert "Answer in full" in p and "rather than just giving answers" not in p
+
+
+def test_question_comes_before_excerpts():
+    chunk = rag.Chunk("c1", "s1", "Textbook", "LU text", 0, 7, 3, 0)
+    msgs = rag.build_messages(None, None, [], "Solve 1-10", [chunk], attachment_text="The user attached these")
+    text = msgs[-1]["content"]
+    assert text.index("Solve 1-10") < text.index("The user attached") < text.index("REFERENCE EXCERPTS")
+    assert "[1] (source: Textbook, page 3)" in text
+    none = rag.build_messages(None, None, [], "Hi", [])[-1]["content"]
+    assert none == "Hi"
 
 
 def test_prompt_examples_follow_the_style():
-    assert lint_answer(rag.MATHS[rag.MATHS.index("### Step 2"):]) == []
+    assert lint_answer(rag.MATHS[rag.MATHS.index("## Question 3"):]) == []
 
 
 def test_lint_flags_bad_habits():

@@ -173,7 +173,7 @@ def test_plain_converts_decimals():
 def test_attachment_classify_and_image_processing():
     import io
     from PIL import Image
-    from verlium.attachments import _process_image, classify
+    from verlium.attachments import MODEL_PX, _process_image, classify
     assert classify("a.PNG", None) == ("image", "image/png")
     assert classify("clip.mov", "application/octet-stream") == ("video", "video/quicktime")
     assert classify("doc.pdf", "application/pdf") is None
@@ -181,15 +181,15 @@ def test_attachment_classify_and_image_processing():
     Image.new("RGBA", (4000, 1000), (255, 0, 0, 128)).save(buf, "PNG")
     info = _process_image(buf.getvalue())
     model = Image.open(io.BytesIO(info["model"]))
-    assert (info["width"], info["height"]) == (4000, 1000) and max(model.size) == 1568 and model.mode == "RGB"
+    assert (info["width"], info["height"]) == (4000, 1000) and max(model.size) == MODEL_PX and model.mode == "RGB"
 
 
 def test_build_messages_with_images():
     from verlium.rag import build_messages
     msgs = build_messages(None, None, [], "What is this?", [], images=["data:image/jpeg;base64,AA"],
-                          attachment_text="ATTACHED VISUALS")
+                          attachment_text="The user attached these")
     content = msgs[-1]["content"]
-    assert content[0]["type"] == "text" and "ATTACHED VISUALS" in content[0]["text"]
+    assert content[0]["type"] == "text" and "The user attached these" in content[0]["text"]
     assert content[1]["image_url"]["url"].startswith("data:image/jpeg")
 
 

@@ -210,8 +210,8 @@ class OpenAICompat:
     @staticmethod
     def _chat_body(model: str, messages: list[dict], params: dict[str, Any], stream: bool) -> dict[str, Any]:
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": stream}
-        for k in ("temperature", "top_p", "max_tokens", "response_format", "reasoning_effort", "seed", "tools",
-                  "tool_choice"):
+        for k in ("temperature", "top_p", "max_tokens", "response_format", "reasoning_effort", "verbosity", "seed",
+                  "tools", "tool_choice"):
             if params.get(k) is not None:
                 body[k] = params[k]
         return body

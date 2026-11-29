@@ -15,6 +15,7 @@ router = APIRouter(tags=["chat"])
 
 MSG_COLS = "id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, created_at"
 THREAD_COLS = "id, notebook_id, title, summary, created_at, updated_at"
+NO_DEFAULTS: set[str] = set()  # chat models that rejected the default reasoning_effort/verbosity
 
 
 class HistoryItem(BaseModel):
@@ -207,9 +208,16 @@ async def ask(nid: str, body: AskIn):
                          {"id": user_id, "nb": nid, "t": thread_id, "c": body.question,
                           "a": [attachments.public(a) for a in atts] or None})
 
+    # ChatGPT's Thinking answers run at about API "high" effort and a fairly verbose setting, and no output cap:
+    # long exercise sets need room. These are defaults only; a model or gateway that rejects them gets a plain retry.
     effort = body.reasoning_effort or cfg.params.get("reasoning_effort")
+    defaults: dict[str, str] = {} if cfg.model_id in NO_DEFAULTS else {
+        **({} if effort else {"reasoning_effort": "high"}),
+        **({} if cfg.params.get("verbosity") else {"verbosity": "high"})}
+    verbosity = cfg.params.get("verbosity")
 
     async def stream():
+        nonlocal defaults
         yield sse("start", {"user_message_id": user_id, "thread_id": thread_id, "incognito": body.incognito})
         for s in steps:
             yield sse("step", s)
@@ -230,16 +238,16 @@ async def ask(nid: str, body: AskIn):
         # and let it continue, up to MAX_TOOL_ROUNDS times. Models or gateways that reject tools get a plain retry.
         use_tools = cfg.params.get("tools") is not False and cfg.model_id not in mathcheck.NO_TOOLS
         extra: list[dict] = []
-        rounds, retried_images = 0, False
+        rounds, retried_images, dropped_defaults = 0, False, False
         while True:
             messages = rag.build_messages(cfg, nb["chat_config"], hist, question, chunks, personal,
                                           images=images, attachment_text=att_text) + extra
             round_start, calls = len(text_parts), None
             try:
                 async for kind, chunk in cfg.client().chat_stream(
-                        cfg.model_id, messages, temperature=cfg.params.get("temperature"),
-                        max_tokens=cfg.params.get("max_tokens"), reasoning_effort=effort,
-                        tools=[mathcheck.TOOL] if use_tools else None):
+                        cfg.model_id, messages, **{
+                            "temperature": cfg.params.get("temperature"), "reasoning_effort": effort,
+                            "verbosity": verbosity, "tools": [mathcheck.TOOL] if use_tools else None, **defaults}):
                     if kind == "tool_calls":
                         calls = chunk
                     elif kind == "thinking":
@@ -249,6 +257,10 @@ async def ask(nid: str, body: AskIn):
                         text_parts.append(chunk)
                         yield sse("delta", {"text": chunk})
             except Exception as e:  # provider/network error mid-stream
+                if (defaults and not text_parts and not extra and isinstance(e, ProviderError)
+                        and e.status in (400, 404, 422)):
+                    defaults, dropped_defaults = {}, True  # maybe no effort/verbosity here: ask without them
+                    continue
                 if (use_tools and not text_parts and not extra and isinstance(e, ProviderError)
                         and e.status in (400, 404, 422)):
                     use_tools = False  # this model or gateway doesn't take tools
@@ -290,6 +302,8 @@ async def ask(nid: str, body: AskIn):
                 else:
                     result = f"Unknown tool {c['name']!r}."
                 extra.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+        if dropped_defaults and not retried_images:  # the plain retry worked, so the defaults were the problem
+            NO_DEFAULTS.add(cfg.model_id)
         text, cites = rag.finalize_citations("".join(text_parts).strip(), chunks)
         thinking = "".join(think_parts).strip() or None
         mid = db.new_id()

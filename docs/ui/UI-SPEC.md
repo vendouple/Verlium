@@ -229,8 +229,8 @@ All px values were measured at a 1280×800 viewport. The goal is a UI that looks
   - Below it, the disclaimer "Verlium can make mistakes, so double-check it."
 - **Header ⋮ menu:** Configure Chat · Customize notebook · Copy notebook · Delete chat history ("Chat history is private to you.").
 - **Configure Chat dialog:**
-  - Goal: `Default` ("Best for general purpose research and brainstorming tasks."), `Learning Guide` ("Best for educational content, helping you grasp new concepts and skills efficiently."), or `Custom` (textarea with a 0/10000 counter).
-  - Response length: `Default | Longer | Shorter`.
+  - Goal: `Default` ("Works out what you need: worked solutions, explanations, quick answers or summaries."), `Learning Guide` ("Same full answers, plus a short practice question at the end to check your understanding."), or `Custom` (textarea with a 0/10000 counter).
+  - No response-length option (removed in 1.2.0): answers are as long as the question needs.
   - Save.
 - **Customize notebook dialog:** cover image upload, notebook title, a "Set custom notebook summary" toggle and text, Done.
 

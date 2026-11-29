@@ -23,7 +23,7 @@ class NotebookIn(BaseModel):
 class NotebookPatch(BaseModel):
     title: str | None = None
     emoji: str | None = None
-    chat_config: dict[str, Any] | None = Field(default=None, description="{goal, custom_prompt, length}")
+    chat_config: dict[str, Any] | None = Field(default=None, description="{goal, custom_prompt, visuals}")
 
 
 async def get_or_404(nid: str) -> dict:
@@ -61,6 +61,8 @@ async def update_notebook(nid: str, body: NotebookPatch):
     if len(fields.get("emoji", "").encode()) > 16:
         raise HTTPException(400, "Pick a single emoji")
     if fields:
+        if "chat_config" in fields:
+            fields["chat_config"].pop("length", None)  # retired: answers are as long as the question needs
         if "chat_config" in fields and fields["chat_config"].get("custom_prompt"):
             fields["chat_config"]["custom_prompt"] = fields["chat_config"]["custom_prompt"][:10000]
         sets = ", ".join(f"{k} = :{k}" for k in fields)

@@ -24,7 +24,7 @@ log = logging.getLogger("verlium.attachments")
 
 MAX_IMAGE = 25 * 1024 * 1024
 MAX_VIDEO = 300 * 1024 * 1024
-MODEL_PX = 1568   # long side sent to models (enough detail, bounded tokens)
+MODEL_PX = 2048   # long side sent to models: textbook pages need every subscript legible
 THUMB_PX = 480
 VIDEO_EXT = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska",
              ".m4v": "video/mp4", ".avi": "video/x-msvideo"}
@@ -43,7 +43,7 @@ def classify(filename: str, mime: str | None) -> tuple[str, str] | None:
     return None
 
 
-def _jpeg(img: Image.Image, px: int, quality: int = 85) -> bytes:
+def _jpeg(img: Image.Image, px: int, quality: int = 92) -> bytes:
     img = img.copy()
     img.thumbnail((px, px))
     if img.mode not in ("RGB", "L"):  # flatten transparency onto white, like most viewers show it
@@ -216,8 +216,10 @@ async def build_input(chat_cfg: RoleConfig, atts: list[dict[str, Any]],
                          "detail": ", ".join(a["name"] for a in atts if a["kind"] == "image")})
 
     if not force_describe and await sees_images(chat_cfg) is not False:
-        labels = "\n".join(f"- Attachment {i + 1}: {lbl}" for i, (lbl, _) in enumerate(images))
-        return [u for _, u in images], "\n\n".join([f"ATTACHED VISUALS (in order):\n{labels}", *notes]), steps
+        labels = "\n".join(f"- {lbl}" for lbl, _ in images)
+        head = ("The user attached these (in order). They show what the user is asking about; work from them "
+                f"directly and don't cite them:\n{labels}")
+        return [u for _, u in images], "\n\n".join([head, *notes]), steps
 
     # The chat model is text-only: let the Vision model look and pass its description along.
     vision = await get_role("vision", fallback_to_chat=False)
@@ -237,4 +239,4 @@ async def build_input(chat_cfg: RoleConfig, atts: list[dict[str, Any]],
     for a in atts:
         await db.execute("UPDATE chat_attachments SET description=:d WHERE id=:id", {"id": a["id"], "d": desc})
     steps.append({"type": "vision", "label": "Described with vision model", "detail": vision.model_id})
-    return [], "\n\n".join([f"ATTACHMENTS (described by a vision model, {vision.model_id}):\n{desc}", *notes]), steps
+    return [], "\n\n".join([f"The user attached images showing what they are asking about. A vision model described them:\n{desc}", *notes]), steps
