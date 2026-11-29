@@ -4,6 +4,7 @@ import 'package:verlium/api/models.dart';
 import 'package:verlium/main.dart';
 import 'package:verlium/theme.dart';
 import 'package:verlium/widgets/notebook_icon.dart';
+import 'package:verlium/widgets/server_settings.dart';
 import 'package:verlium/widgets/settings_menu.dart';
 
 Widget _app(Widget child) => MaterialApp(
@@ -53,4 +54,31 @@ void main() {
     await tester.pumpWidget(_app(NotebookIcon(nb, size: 30)));
     expect(find.text('🧮'), findsOneWidget);
   });
+
+  for (final width in [380.0, 1200.0]) {
+    testWidgets('server dialog and icon picker lay out at $width px', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final nb = Notebook.fromJson({'id': 'n', 'title': 'Maths', 'emoji': '🧮'});
+      await tester.pumpWidget(_app(Builder(
+        builder: (context) => Column(mainAxisSize: MainAxisSize.min, children: [
+          TextButton(onPressed: () => showServerSettings(context), child: const Text('server')),
+          TextButton(onPressed: () => pickNotebookIcon(context, nb), child: const Text('icon')),
+        ]),
+      )));
+      await tester.tap(find.text('server'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server & updates'), findsOneWidget);
+      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Changelog'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('icon'));
+      await tester.pumpAndSettle();
+      expect(find.text('Upload a picture'), findsOneWidget);
+      expect(find.text('🚀'), findsOneWidget);
+    });
+  }
 }
