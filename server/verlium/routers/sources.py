@@ -8,12 +8,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from .. import blobs, db, extract, finder, worker
+from ..providers import get_role
 from .notebooks import get_or_404
 
 router = APIRouter(tags=["sources"])
 
 SRC_COLS = ("id, notebook_id, kind, title, url, mime, size_bytes, status, error, summary, key_topics, selected, "
-            "char_count, created_at, updated_at")
+            "char_count, embed_model, created_at, updated_at")
 MAX_UPLOAD = 200 * 1024 * 1024  # Gemini Notebook allows 200 MB per source
 KIND_BY_EXT = {"pdf": "pdf", "txt": "text", "md": "markdown", "markdown": "markdown", "csv": "text", "json": "text"}
 
@@ -173,6 +174,26 @@ async def retry_source(sid: str):
     await db.execute("UPDATE sources SET status='queued', error=NULL WHERE id=:id", {"id": sid})
     await worker.enqueue("ingest", row["notebook_id"], sid)
     return await _get(sid)
+
+
+@router.post("/sources/{sid}/reembed")
+async def reembed_one(sid: str):
+    """Embed the source's passages again with the current embeddings model (no re-reading)."""
+    row = await _get(sid, "notebook_id, status")
+    if not await get_role("embeddings"):
+        raise HTTPException(400, "No embeddings model is set. Open Settings → Models.")
+    if row["status"] != "ready":
+        raise HTTPException(409, "This source is still being read")
+    await db.execute("UPDATE sources SET status='queued', error=NULL WHERE id=:id", {"id": sid})
+    await worker.enqueue("reembed", row["notebook_id"], sid)
+    return await _get(sid)
+
+
+@router.get("/settings/index-models")
+async def index_models():
+    """The models sources are read and embedded with now, so the app can flag sources done with older ones."""
+    emb, vision = await get_role("embeddings"), await get_role("vision", fallback_to_chat=False)
+    return {"embeddings": emb.model_id if emb else None, "vision": vision.model_id if vision else None}
 
 
 @router.delete("/sources/{sid}")

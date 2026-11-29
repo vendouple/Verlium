@@ -227,6 +227,41 @@ async def ingest_source(source_id: str) -> None:
     await db.execute("UPDATE sources SET status='ready' WHERE id=:id", {"id": source_id})
 
 
+async def reembed_source(source_id: str) -> dict:
+    """Embeds a source's existing chunks again with the current embeddings model, without reading it again."""
+    s = get_settings()
+    src = await db.fetch_one("SELECT id, embed_model FROM sources WHERE id = :id AND deleted = 0", {"id": source_id})
+    if not src:
+        return {}
+    emb = await get_role("embeddings")
+    if not emb:
+        raise ValueError("No embeddings model is set. Open Settings → Models.")
+    rows = await db.fetch_all("SELECT id, text FROM chunks WHERE source_id = :id ORDER BY seq", {"id": source_id})
+    if not rows:
+        raise ValueError("This source has no text yet: re-read it instead.")
+    await db.execute("UPDATE sources SET status='processing', error=NULL WHERE id=:id", {"id": source_id})
+    client, done = emb.client(), 0
+    gate = asyncio.Semaphore(3)
+    starts = list(range(0, len(rows), s.embed_batch))
+
+    async def run(i: int) -> None:
+        nonlocal done
+        batch = rows[i:i + s.embed_batch]
+        async with gate:
+            vecs = await client.embed(emb.model_id, [r["text"] for r in batch], emb.params.get("dimensions"))
+        await db.execute_many("UPDATE chunks SET embedding = :v, embed_model = :em WHERE id = :id",
+                              [{"id": r["id"], "v": array.array("f", v), "em": emb.model_id} for r, v in zip(batch, vecs)])
+        done += 1
+        report(f"Embedded {done}/{len(starts)} batches with {emb.model_id}", "debug", progress=5 + 90 * done / len(starts))
+
+    try:
+        await asyncio.gather(*(run(i) for i in starts))
+    finally:  # the old vectors stay usable if this fails part-way
+        await db.execute("UPDATE sources SET status='ready' WHERE id=:id", {"id": source_id})
+    await db.execute("UPDATE sources SET embed_model=:em WHERE id=:id", {"em": emb.model_id, "id": source_id})
+    return {"source_id": source_id, "chunks": len(rows), "model": emb.model_id}
+
+
 async def refresh_notebook_summary(notebook_id: str, include: str | None = None) -> None:
     """Auto title + emoji + summary, like Gemini Notebook does once sources are added."""
     cfg = await get_role("chat")

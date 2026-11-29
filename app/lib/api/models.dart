@@ -35,6 +35,7 @@ class Source {
   final List<String> keyTopics;
   bool selected;
   final int? charCount;
+  final String? embedModel; // the embeddings model its passages were indexed with (null: keyword search only)
   String? content;
   int contentOffset = 0; // where `content` starts when only the text around a citation was loaded
   int? contentLength; // the whole text's length then
@@ -52,6 +53,7 @@ class Source {
         keyTopics = List<String>.from(j['key_topics'] ?? const []),
         selected = (j['selected'] ?? 1) == 1 || j['selected'] == true,
         charCount = (j['char_count'] as num?)?.toInt(),
+        embedModel = j['embed_model'] as String?,
         content = j['content'],
         contentOffset = (j['content_offset'] as num?)?.toInt() ?? 0,
         contentLength = (j['content_length'] as num?)?.toInt(),

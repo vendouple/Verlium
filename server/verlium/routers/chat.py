@@ -191,13 +191,17 @@ async def ask(nid: str, body: AskIn):
     personal, n_mem, recap = ("", 0, False) if body.incognito else await memory.context_block(nid, thread_id, question)
     hist_chars = sum(len(h["content"] or "") for h in hist) + len(personal)
     t0 = time.perf_counter()
-    chunks = await rag.retrieve(nid, question, sids, rag.budgets(cfg, hist_chars))
+    found: dict = {}
+    chunks = await rag.retrieve(nid, question, sids, rag.budgets(cfg, hist_chars), found)
     search_ms = round((time.perf_counter() - t0) * 1000)
 
     n_src = len({c.source_id for c in chunks})
     steps = [{"type": "search", "label": "Searched your sources",
               "detail": f"Read {len(chunks)} passage{'s' if len(chunks) != 1 else ''} from {n_src} "
                         f"source{'s' if n_src != 1 else ''} ({search_ms} ms)"}]
+    if found.get("embed_model"):  # meaning search ran (sources too big to send whole)
+        steps.append({"type": "embed", "label": "Matched by meaning",
+                      "detail": f"{found['by_meaning']} close passages · {found['embed_model']}"})
     if n_mem or recap:
         profile = await memory.cached_profile() if n_mem else None
         steps.append({"type": "memory", "label": "Personalised",

@@ -74,6 +74,15 @@ void main() {
     expect(turnTitle(m), 'Solve LU questions 1-10');
   });
 
+  test('sources embedded with another model are flagged', () {
+    Source src(String id, String? em) => Source.fromJson(
+        {'id': id, 'notebook_id': 'nb1', 'kind': 'pdf', 'title': id, 'status': 'ready', 'embed_model': em});
+    final s = NotebookStore('nb1')..sources = [src('a', 'old-embed'), src('b', 'new-embed'), src('c', null)];
+    expect(s.staleEmbeddings, isEmpty); // no embeddings model set: nothing to redo
+    s.embeddingsModel = 'new-embed';
+    expect(s.staleEmbeddings.map((x) => x.id), ['a', 'c']);
+  });
+
   test('aside questions quote the selected part', () {
     expect(asideQuestion('why?', 'L is lower\ntriangular', false),
         'About this part of your answer:\n> L is lower\n> triangular\n\nwhy?');

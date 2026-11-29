@@ -29,6 +29,12 @@
   you choose which to add. Set the provider and API key the first time you use it.
 - Opening a source shows its guide: a summary and the **key points** (new sources get key points). The full text
   only loads when you ask for it; a citation loads just the passage around what was cited.
+- **Embeddings** are visible: sources show an embedding mark (amber when they were embedded with a different
+  model than the current one, whose passages meaning search then can't find). **Redo embeddings** re-embeds a
+  source's passages with the current model without reading it again; *Redo all* does every flagged source.
+  **Re-read source** reads it again from the start, scanned PDF pages included with your Vision model, for when a
+  more accurate model is set. Both are in a source's menu and at the top of the source viewer.
+- Answers show a **Matched by meaning** step (with the embeddings model) when meaning search found the passages.
 
 **Personalisation**
 - Settings → Personalisation shows a short summary of what Verlium knows about you, and the *Personalised* step

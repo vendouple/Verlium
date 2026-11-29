@@ -45,7 +45,12 @@ def text_query(q: str) -> str | None:
     return " ACCUM ".join("{" + w + "}" for w in dict.fromkeys(words)) or None
 
 
-async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_chars: int) -> list[Chunk]:
+async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_chars: int,
+                   info: dict | None = None) -> list[Chunk]:
+    """`info`, when given, is filled with how the passages were found: {"mode": "full" | "search",
+    "embed_model": model used for meaning search or None, "by_meaning": passages it matched}."""
+    info = info if info is not None else {}
+    info.update(mode="full", embed_model=None, by_meaning=0)
     if not source_ids:
         return []
     in_sql, binds = _bind_list("s", source_ids)
@@ -61,6 +66,7 @@ async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_c
     ranked: dict[str, float] = {}
     rows_by_id: dict[str, dict] = {}
     k = 60
+    info["mode"] = "search"
 
     emb = await get_role("embeddings")
     if emb:
@@ -69,6 +75,8 @@ async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_c
             f"SELECT {CHUNK_COLS} WHERE c.notebook_id = :nb AND c.source_id IN ({in_sql}) AND c.embed_model = :em "
             "ORDER BY VECTOR_DISTANCE(c.embedding, :qv, COSINE) FETCH FIRST 40 ROWS ONLY",
             {**base, "em": emb.model_id, "qv": array.array("f", qv)})
+        if rows:
+            info.update(embed_model=emb.model_id, by_meaning=len(rows))
         for rank, r in enumerate(rows):
             ranked[r["id"]] = ranked.get(r["id"], 0) + 1 / (k + rank)
             rows_by_id[r["id"]] = r

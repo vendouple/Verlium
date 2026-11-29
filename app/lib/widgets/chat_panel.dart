@@ -20,6 +20,7 @@ import 'markdown.dart';
 import 'notebook_icon.dart';
 import 'notice_host.dart';
 import 'rich_content.dart';
+import 'sources_panel.dart' show embeddingIcon;
 
 /// Chat column (UI-SPEC §3.4) with ChatGPT/Claude-style threads, thinking, incognito and personalisation.
 class ChatPanel extends StatefulWidget {
@@ -715,6 +716,7 @@ class _ThoughtProcessState extends State<_ThoughtProcess> {
     return switch (m.steps.last.type) {
       'check' => Doing.checking,
       'memory' => Doing.searching,
+      'embed' => Doing.searching,
       _ => Doing.thinking,
     };
   }
@@ -789,6 +791,7 @@ class _ThoughtProcessState extends State<_ThoughtProcess> {
                                 Icon(
                                   switch (s.type) {
                                     'memory' => Icons.person_outline,
+                                    'embed' => embeddingIcon,
                                     'check' => Icons.calculate_outlined,
                                     _ => Icons.search_rounded,
                                   },

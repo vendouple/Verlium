@@ -81,7 +81,7 @@ async def _run(job: dict) -> None:
 
 async def job_label(job: dict) -> str:
     """Human name for a job: the source / output / chat title it works on."""
-    table = {"ingest": "sources", "studio": "studio_outputs", "summarize_thread": "chat_threads"}.get(job["kind"])
+    table = {"ingest": "sources", "reembed": "sources", "studio": "studio_outputs", "summarize_thread": "chat_threads"}.get(job["kind"])
     if table and job.get("ref_id"):
         try:
             row = await db.fetch_one(f"SELECT * FROM {table} WHERE id=:id", {"id": job["ref_id"]})
@@ -135,7 +135,7 @@ async def run_forever(concurrency: int = 3) -> None:
 
 
 # ---- handlers ---------------------------------------------------------------
-from .ingest import ingest_source  # noqa: E402
+from .ingest import ingest_source, reembed_source  # noqa: E402
 from .memory import summarize_thread  # noqa: E402
 from .studio import TYPE_LABEL, output_failed, run_output  # noqa: E402
 
@@ -151,6 +151,18 @@ async def _ingest_failed(job: dict, err: Exception) -> None:
                      {"id": job["ref_id"], "e": str(err)[:3900]})
 
 _ingest.on_fail = _ingest_failed
+
+
+@handler("reembed")
+async def _reembed(job: dict):
+    return await reembed_source(job["ref_id"])
+
+
+async def _reembed_failed(job: dict, err: Exception) -> None:
+    await db.execute("UPDATE sources SET status='ready', error=:e WHERE id=:id",
+                     {"id": job["ref_id"], "e": f"Redoing embeddings failed: {err}"[:3900]})
+
+_reembed.on_fail = _reembed_failed
 
 
 @handler("summarize_thread")

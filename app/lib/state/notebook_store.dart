@@ -40,6 +40,9 @@ class NotebookStore extends ChangeNotifier {
   List<StudioOutput> outputs = [];
   List<String> suggestions = [];
   String? error;
+
+  /// The models sources are embedded and read (OCR) with now; sources done with others can be redone.
+  String? embeddingsModel, visionModel;
   bool loading = true;
   Timer? _poll;
 
@@ -116,6 +119,7 @@ class NotebookStore extends ChangeNotifier {
       outputs = [for (final o in r[4]) StudioOutput.fromJson(o)];
       error = null;
       if (threads.isNotEmpty) await openThread(threads.first.id, notify: false);
+      _loadIndexModels();
       _schedulePoll();
       if (notebook!.summary != null && suggestions.isEmpty) _loadSuggestions();
     } catch (e) {
@@ -123,6 +127,35 @@ class NotebookStore extends ChangeNotifier {
     }
     loading = false;
     notifyListeners();
+  }
+
+  Future<void> _loadIndexModels() async {
+    try {
+      final r = Map<String, dynamic>.from(await Api.I.get('/settings/index-models'));
+      embeddingsModel = r['embeddings'] as String?;
+      visionModel = r['vision'] as String?;
+      notifyListeners();
+    } catch (_) {} // an older server: no embedding info
+  }
+
+  /// Ready sources embedded with another model than the current one (or not at all, when one is set now).
+  List<Source> get staleEmbeddings => embeddingsModel == null
+      ? []
+      : [for (final s in sources) if (s.status == 'ready' && s.embedModel != embeddingsModel) s];
+
+  /// Embed a source's passages again with the current embeddings model (fast: no re-reading).
+  Future<void> reembedSource(Source s) async {
+    final i = sources.indexWhere((x) => x.id == s.id);
+    final updated = Source.fromJson(await Api.I.post('/sources/${s.id}/reembed'));
+    if (i >= 0) sources[i] = updated;
+    _schedulePoll();
+    notifyListeners();
+  }
+
+  Future<void> reembedAll() async {
+    for (final s in staleEmbeddings) {
+      await reembedSource(s);
+    }
   }
 
   Future<void> _loadSuggestions() async {

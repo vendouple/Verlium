@@ -17,6 +17,59 @@ IconData sourceIcon(String kind) => switch (kind) {
       _ => Icons.description_outlined,
     };
 
+/// Shown wherever embeddings are involved: on embedded sources and the "Matched by meaning" answer step.
+const embeddingIcon = Icons.hub_outlined;
+
+/// Re-read a source from scratch (extraction, OCR of scanned pages with the Vision model, embeddings, guide).
+Future<void> rereadSource(BuildContext context, NotebookStore store, Source s) async {
+  final pdf = s.kind == 'pdf';
+  if (!await confirm(
+    context,
+    title: 'Re-read "${s.title}"?',
+    body: 'Verlium reads the source again from the start'
+        '${pdf ? ', including scanned pages with your Vision model${store.visionModel != null ? ' (${store.visionModel})' : ''}' : ''}'
+        ', then embeds it and rewrites its guide. Use this after switching to a more accurate model. '
+        'Citations in older answers may point to slightly different places afterwards.',
+    action: 'Re-read',
+  )) {
+    return;
+  }
+  await store.retrySource(s);
+}
+
+Future<void> reembed(BuildContext context, NotebookStore store, Source s) async {
+  try {
+    await store.reembedSource(s);
+  } catch (e) {
+    if (context.mounted) toast(context, '$e', level: 'error');
+  }
+}
+
+/// Small embedding mark on a source: filled when indexed with the current model, amber when an older one.
+class EmbeddingBadge extends StatelessWidget {
+  final NotebookStore store;
+  final Source source;
+  const EmbeddingBadge({super.key, required this.store, required this.source});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    final m = source.embedModel;
+    final current = store.embeddingsModel;
+    if (m == null && current == null) return const SizedBox.shrink();
+    final stale = current != null && m != current;
+    return Tooltip(
+      message: m == null
+          ? 'Not embedded: only keyword search finds passages. Redo embeddings to search by meaning.'
+          : stale
+              ? 'Embedded with $m, not your current model ($current). Its passages are only found by keyword '
+                  'search until you redo the embeddings.'
+              : 'Embedded with $m: passages are found by meaning as well as keywords.',
+      child: Icon(embeddingIcon, size: 14, color: stale ? const Color(0xFFE3A008) : v.iconMuted),
+    );
+  }
+}
+
 /// Sources panel (UI-SPEC §3.2): list with checkboxes, or the source viewer when one is open.
 class SourcesPanel extends StatelessWidget {
   final NotebookStore store;
@@ -81,6 +134,31 @@ class SourcesPanel extends StatelessWidget {
               Checkbox(value: allSelected, onChanged: (b) => store.selectAll(b ?? false)),
             ]),
           ),
+          if (store.staleEmbeddings.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
+              child: Row(children: [
+                const Icon(embeddingIcon, size: 16, color: Color(0xFFE3A008)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${store.staleEmbeddings.length} source${store.staleEmbeddings.length == 1 ? '' : 's'} '
+                    'not embedded with ${store.embeddingsModel}',
+                    style: vText(12, 16, color: v.textMuted),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await store.reembedAll();
+                    } catch (e) {
+                      if (context.mounted) toast(context, '$e', level: 'error');
+                    }
+                  },
+                  child: const Text('Redo all'),
+                ),
+              ]),
+            ),
           Expanded(
             child: ListView(children: [for (final s in all) _SourceRow(store: store, source: s)]),
           ),
@@ -131,6 +209,8 @@ class _SourceRowState extends State<_SourceRow> {
                         setState(() => _menuOpen = false);
                         if (a == 'remove') widget.store.removeSource(s);
                         if (a == 'retry') widget.store.retrySource(s);
+                        if (a == 'reembed' && context.mounted) reembed(context, widget.store, s);
+                        if (a == 'reread' && context.mounted) rereadSource(context, widget.store, s);
                         if (a == 'rename') {
                           final t = await promptText(context, title: 'Rename source', initial: s.title);
                           if (t != null && t.trim().isNotEmpty) widget.store.renameSource(s, t.trim());
@@ -140,6 +220,10 @@ class _SourceRowState extends State<_SourceRow> {
                         const PopupMenuItem(value: 'remove', child: MenuRow(Icons.delete_outline, 'Remove source')),
                         const PopupMenuItem(value: 'rename', child: MenuRow(Icons.edit_outlined, 'Rename source')),
                         if (failed) const PopupMenuItem(value: 'retry', child: MenuRow(Icons.refresh, 'Retry')),
+                        if (!failed && widget.store.embeddingsModel != null)
+                          const PopupMenuItem(value: 'reembed', child: MenuRow(embeddingIcon, 'Redo embeddings')),
+                        if (!failed)
+                          const PopupMenuItem(value: 'reread', child: MenuRow(Icons.menu_book_outlined, 'Re-read source')),
                       ],
                     )
                   : Icon(failed ? Icons.error_outline : sourceIcon(s.kind),
@@ -153,6 +237,10 @@ class _SourceRowState extends State<_SourceRow> {
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: vText(14, 24, color: v.textStrong)),
               ),
             ),
+            if (s.status == 'ready') ...[
+              const SizedBox(width: 4),
+              EmbeddingBadge(store: widget.store, source: s),
+            ],
             SizedBox(
               width: 40,
               child: s.busy
@@ -240,6 +328,25 @@ class _SourceViewerState extends State<_SourceViewer> {
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(s.title, style: vText(22, 30, color: v.textTitle)),
+            const SizedBox(height: 4),
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+              EmbeddingBadge(store: widget.store, source: s),
+              Text(
+                s.embedModel == null ? 'Keyword search only' : 'Embedded with ${s.embedModel}',
+                style: vText(12, 16, color: v.textMuted),
+              ),
+              if (widget.store.embeddingsModel != null)
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: s.busy ? null : () => reembed(context, widget.store, s),
+                  child: const Text('Redo embeddings'),
+                ),
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: s.busy ? null : () => rereadSource(context, widget.store, s),
+                child: const Text('Re-read'),
+              ),
+            ]),
             const SizedBox(height: 12),
             if (s.summary != null)
               Container(
