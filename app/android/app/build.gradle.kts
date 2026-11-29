@@ -39,8 +39,9 @@ android {
     val keyProps = java.util.Properties()
     val keyPropsFile = rootProject.file("key.properties")
     if (keyPropsFile.exists()) keyPropsFile.inputStream().use { keyProps.load(it) }
+    // Trimmed: secrets set through a pipe can end in a stray CR/LF.
     fun signing(env: String, prop: String): String? =
-        System.getenv(env)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+        System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() } ?: keyProps.getProperty(prop)?.trim()?.takeIf { it.isNotEmpty() }
 
     val storePath = signing("ANDROID_KEYSTORE_PATH", "storeFile")
     val storePass = signing("ANDROID_KEYSTORE_PASSWORD", "storePassword")

@@ -73,7 +73,8 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            # Strip whitespace/CRLF a pasted or piped secret may carry.
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.p12"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
           else
             echo "::error::No ANDROID_KEYSTORE_BASE64 secret. A debug-signed APK can't update installed releases, so it isn't built. See docs/SETUP.md (Android release signing)."
