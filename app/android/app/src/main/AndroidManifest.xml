@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The app talks to the Verlium server; release builds need this (debug builds get it automatically). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Dictation in the chat box (speech_to_text). Asked for the first time the mic is tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application
         android:label="Verlium"
         android:name="${applicationName}"
@@ -42,6 +44,13 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Dictation uses the phone's speech recogniser; "Camera" in the attach sheet uses its camera app. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
         </intent>
         <!-- Opening links and update downloads in the browser. -->
         <intent>

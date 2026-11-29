@@ -8,6 +8,8 @@ import '../widgets/chat_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
 import '../widgets/notebook_icon.dart';
+import '../widgets/notice_host.dart';
+import '../widgets/phone_notebook.dart';
 import '../widgets/settings_menu.dart';
 import '../widgets/sources_panel.dart';
 import '../widgets/studio_panel.dart';
@@ -67,6 +69,44 @@ class _NotebookScreenState extends State<NotebookScreen> with SingleTickerProvid
     super.dispose();
   }
 
+  final _scaffold = GlobalKey<ScaffoldState>();
+
+  Future<void> _rename() async {
+    final nb = store.notebook;
+    if (nb == null) return;
+    final t = await promptText(context, title: 'Notebook title', initial: nb.title);
+    if (t != null && t.trim().isNotEmpty) store.rename(t.trim());
+  }
+
+  /// Phones: one top bar and a drawer (phone_notebook.dart) instead of the logo row + pill tabs + chat header.
+  /// Sources and Studio are still tabs, switched from the drawer; swiping is off so sliders, maths and
+  /// tables in answers can scroll sideways.
+  Widget _phone() => Scaffold(
+    key: _scaffold,
+    drawer: NotebookDrawer(store: store, tabs: _tabs, onRename: _rename),
+    body: SafeArea(
+      child: Column(children: [
+        PhoneTopBar(store: store, tabs: _tabs, onMenu: () => _scaffold.currentState?.openDrawer()),
+        if (store.loading)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else if (store.error != null)
+          Expanded(child: ErrorBox(message: store.error!, onRetry: store.load))
+        else
+          Expanded(
+            child: TabBarView(
+              controller: _tabs,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: SourcesPanel(store: store)),
+                ChatPanel(store: store, compact: true),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: StudioPanel(store: store)),
+              ],
+            ),
+          ),
+      ]),
+    ),
+  );
+
   void _gotoTab(int i) {
     if (mounted && MediaQuery.sizeOf(context).width <= 1050) _tabs.animateTo(i);
   }
@@ -79,6 +119,7 @@ class _NotebookScreenState extends State<NotebookScreen> with SingleTickerProvid
       listenable: store,
       builder: (context, _) {
         final nb = store.notebook;
+        if (isPhone(context)) return _phone();
         return Scaffold(
           body: SafeArea(
             child: Column(children: [

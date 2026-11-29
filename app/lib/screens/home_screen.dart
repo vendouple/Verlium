@@ -5,6 +5,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../state/planner_store.dart';
 import '../theme.dart';
+import '../widgets/activity_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
 import '../widgets/notebook_icon.dart';
@@ -155,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     selected: {_grid},
                     onSelectionChanged: (s) => setState(() => _grid = s.first),
                   ),
+                if (w < 700) const ActivityButton(),
                 const SettingsButton(),
               ]),
             ),
@@ -173,14 +175,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         : DueSoonStrip(store: _planner, onOpen: _openPlanner),
                   ),
                   Row(children: [
-                    Text('Recent notebooks', style: vText(24, 32, color: v.textTitle)),
-                    const Spacer(),
+                    Expanded(
+                      child: Text('Recent notebooks',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: w < 600 ? vText(20, 28, color: v.textTitle) : vText(24, 32, color: v.textTitle)),
+                    ),
+                    const SizedBox(width: 12),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                           backgroundColor: v.primaryTonal, foregroundColor: v.onPrimaryTonal, minimumSize: const Size(0, 40)),
                       onPressed: _create,
                       icon: const Icon(Icons.add, size: 20),
-                      label: const Text('New notebook'),
+                      label: Text(w < 600 ? 'New' : 'New notebook'),
                     ),
                   ]),
                   const SizedBox(height: 16),

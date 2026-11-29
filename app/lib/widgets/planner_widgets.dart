@@ -487,16 +487,27 @@ class DueSoonStrip extends StatelessWidget {
       ..sort(PlannerStore.byDate);
     return Container(
       margin: const EdgeInsets.only(bottom: 24),
-      padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+      padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
       decoration: BoxDecoration(color: v.tonal, borderRadius: BorderRadius.circular(28)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(Icons.event_note_outlined, size: 20, color: v.iconMuted),
           const SizedBox(width: 8),
-          Text('Due soon', style: vText(17, 24, weight: FontWeight.w500, color: v.textTitle)),
-          const Spacer(),
-          TextButton(onPressed: onOpen, child: const Text('Open planner')),
+          Expanded(child: Text('Due soon', style: vText(17, 24, weight: FontWeight.w500, color: v.textTitle))),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            onPressed: onOpen,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+              visualDensity: VisualDensity.standard,
+            ),
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.chevron_right_rounded, size: 18),
+            label: const Text('Open planner'),
+          ),
         ]),
+        const SizedBox(height: 4),
         if (soon.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),

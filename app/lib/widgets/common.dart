@@ -110,8 +110,17 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
 }
 
 /// Short message to the user. Goes through [Notices] so every notification in the app looks the same.
-void toast(BuildContext context, String msg, {String level = 'info', String? actionLabel, VoidCallback? onAction}) =>
-    Notices.I.show(msg, level: level, actionLabel: actionLabel, onAction: onAction);
+/// Without a [level], failures ("Couldn't…", "Failed…") show as errors and short confirmations
+/// ("Copied", "Saved to notes") as success.
+void toast(BuildContext context, String msg, {String? level, String? actionLabel, VoidCallback? onAction}) =>
+    Notices.I.show(msg, level: level ?? guessLevel(msg), actionLabel: actionLabel, onAction: onAction);
+
+String guessLevel(String msg) {
+  final m = msg.toLowerCase();
+  if (RegExp(r"^(couldn.t|could not|can.t|cannot|failed|error|unable)|\b(failed|error)\b").hasMatch(m)) return 'error';
+  if (RegExp(r'^(copied|saved|deleted|removed|added|updated|renamed|done|created)\b').hasMatch(m)) return 'success';
+  return 'info';
+}
 
 /// Rounded side panel surface (UI-SPEC §2.2: bg panel, radius 32, padding 8).
 class PanelCard extends StatelessWidget {
@@ -159,4 +168,47 @@ String relTime(DateTime? t) {
   if (d.inHours < 1) return '${d.inMinutes}m ago';
   if (d.inDays < 1) return '${d.inHours}h ago';
   return '${d.inDays}d ago';
+}
+
+/// A dashed rounded outline drawn over [child] when [visible] (incognito chats).
+class DashedOutline extends StatelessWidget {
+  final bool visible;
+  final Color color;
+  final double radius;
+  final Widget child;
+  const DashedOutline({super.key, required this.visible, required this.color, required this.child, this.radius = 24});
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: EdgeInsets.all(visible ? 4 : 0),
+        child: CustomPaint(
+          foregroundPainter: visible ? _DashedPainter(color, radius) : null,
+          child: child,
+        ),
+      );
+}
+
+class _DashedPainter extends CustomPainter {
+  final Color color;
+  final double radius;
+  _DashedPainter(this.color, this.radius);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: .7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)).deflate(.75));
+    for (final m in path.computeMetrics()) {
+      for (double d = 0; d < m.length; d += 10) {
+        canvas.drawPath(m.extractPath(d, (d + 5).clamp(0, m.length)), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedPainter old) => old.color != color || old.radius != radius;
 }

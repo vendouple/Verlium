@@ -2,18 +2,22 @@ import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../api/models.dart';
+import '../state/dictation.dart';
 import '../state/notebook_store.dart';
 import '../theme.dart';
+import 'activity_glyphs.dart';
 import 'add_sources_dialog.dart';
 import 'chat_attachments.dart';
 import 'common.dart';
 import 'configure_chat_dialog.dart';
 import 'markdown.dart';
 import 'notebook_icon.dart';
+import 'notice_host.dart';
 import 'rich_content.dart';
 
 /// Chat column (UI-SPEC §3.4) with ChatGPT/Claude-style threads, thinking, incognito and personalisation.
@@ -43,6 +47,7 @@ class _ChatPanelState extends State<ChatPanel> {
       if (mounted) setState(() => _dropping = false);
     });
   }
+
   bool _stickToBottom = true;
 
   NotebookStore get store => widget.store;
@@ -78,17 +83,28 @@ class _ChatPanelState extends State<ChatPanel> {
     final len = store.messages.fold<int>(0, (a, m) => a + m.content.length + m.thinking.length);
     final count = store.messages.length;
     if (len == _lastLen && count == _lastCount) return;
-    final newMessage = count != _lastCount; // a new question always jumps to the bottom
+    final newMessage = count > _lastCount; // a new question always jumps to the bottom
+    final otherChat = count < _lastCount; // new chat, incognito or another thread: start at the top
     _lastLen = len;
     _lastCount = count;
+    if (otherChat) {
+      _stickToBottom = count > 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(count > 0 ? _scroll.position.maxScrollExtent : 0);
+      });
+      return;
+    }
     if (!_stickToBottom && !newMessage) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-        );
+      if (!_scroll.hasClients) return;
+      final pos = _scroll.position;
+      // Never pull the list while the user's finger or wheel is moving it.
+      if (!newMessage && pos.isScrollingNotifier.value) return;
+      if (newMessage) {
+        _scroll.animateTo(pos.maxScrollExtent, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+      } else {
+        // Streaming: follow the text without stacking up overlapping animations (which jitter).
+        _scroll.jumpTo(pos.maxScrollExtent);
       }
     });
   }
@@ -121,62 +137,67 @@ class _ChatPanelState extends State<ChatPanel> {
       listenable: store,
       builder: (context, _) {
         final hasSources = store.sources.isNotEmpty;
-        return Column(
-          children: [
-            _ChatHeader(store: store, compact: widget.compact),
-            if (store.incognito) const _IncognitoBanner(),
-            Expanded(
-              child: DropTarget(
-                enable: hasSources,
-                onDragEntered: (_) => _showDrop(),
-                onDragUpdated: (_) => _showDrop(),
-                onDragExited: (_) => setState(() => _dropping = false),
-                onDragDone: (d) {
-                  setState(() => _dropping = false);
-                  if (d.files.isNotEmpty) attachDropped(context, store, d.files);
-                },
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: hasSources
-                          ? _conversation(context)
-                          : _ZeroState(onAdd: () => showAddSources(context, store)),
-                    ),
-                    if (_dropping)
+        final phone = isPhone(context);
+        // Incognito is shown by a dashed outline round the whole chat (and the header icon), not banners.
+        return DashedOutline(
+          visible: store.incognito,
+          color: v.textMuted,
+          radius: widget.compact ? 20 : 28,
+          child: Column(
+            children: [
+              // Phones: the notebook's single top bar and drawer carry these controls.
+              if (!phone) _ChatHeader(store: store, compact: widget.compact),
+              Expanded(
+                child: DropTarget(
+                  enable: hasSources,
+                  onDragEntered: (_) => _showDrop(),
+                  onDragUpdated: (_) => _showDrop(),
+                  onDragExited: (_) => setState(() => _dropping = false),
+                  onDragDone: (d) {
+                    setState(() => _dropping = false);
+                    if (d.files.isNotEmpty) attachDropped(context, store, d.files);
+                  },
+                  child: Stack(
+                    children: [
                       Positioned.fill(
-                        child: Container(
-                          margin: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: v.primary.withValues(alpha: .08),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: v.primary, width: 2),
-                          ),
-                          alignment: Alignment.center,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.add_photo_alternate_outlined, size: 40, color: v.primary),
-                              const SizedBox(height: 8),
-                              Text('Drop images or videos to attach', style: vText(15, 22, color: v.textStrong)),
-                            ],
+                        child: hasSources
+                            ? _conversation(context)
+                            : _ZeroState(onAdd: () => showAddSources(context, store)),
+                      ),
+                      if (_dropping)
+                        Positioned.fill(
+                          child: Container(
+                            margin: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: v.primary.withValues(alpha: .08),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: v.primary, width: 2),
+                            ),
+                            alignment: Alignment.center,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add_photo_alternate_outlined, size: 40, color: v.primary),
+                                const SizedBox(height: 8),
+                                Text('Drop images or videos to attach', style: vText(15, 22, color: v.textStrong)),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            _QueryBox(controller: _input, focus: _focus, store: store, enabled: hasSources, onSend: _send),
-            Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 4),
-              child: Text(
-                store.incognito
-                    ? 'Incognito: this chat is not saved and not used to personalise Verlium.'
-                    : 'Verlium can make mistakes, so double-check it.',
-                style: vText(12, 16, color: v.textMuted),
-              ),
-            ),
-          ],
+              _QueryBox(controller: _input, focus: _focus, store: store, enabled: hasSources, onSend: _send),
+              if (phone)
+                const SizedBox(height: 8)
+              else
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 4),
+                  child: Text('Verlium can make mistakes, so double-check it.', style: vText(12, 16, color: v.textMuted)),
+                ),
+            ],
+          ),
         );
       },
     );
@@ -209,8 +230,8 @@ class _ChatPanelState extends State<ChatPanel> {
         ] else if (ready == 0)
           Row(
             children: [
-              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 12),
+              ActivityGlyph(Doing.reading, size: 22, color: v.link),
+              const SizedBox(width: 10),
               Text('Reading your sources…', style: vText(15, 24, color: v.textMuted)),
             ],
           ),
@@ -235,6 +256,9 @@ class _ChatPanelState extends State<ChatPanel> {
         return SelectionArea(
           child: ListView(
             controller: _scroll,
+            // Keep nearby answers built: rebuilding rich answers (maths, charts, widgets) as they scroll back
+            // in changes their height mid-scroll, which made the list jump.
+            scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
             padding: EdgeInsets.symmetric(horizontal: pad),
             children: items,
           ),
@@ -444,36 +468,6 @@ class _ThreadRow extends StatelessWidget {
   }
 }
 
-class _IncognitoBanner extends StatelessWidget {
-  const _IncognitoBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    final v = context.v;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: v.tonal,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: v.outline),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.visibility_off_outlined, size: 18, color: v.textStrong),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              "You're in an incognito chat. It won't be saved to history or used to personalise future chats.",
-              style: vText(13, 18, color: v.textStrong),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ---- thinking + steps ----------------------------------------------------------------------
 
 class _ThoughtProcess extends StatefulWidget {
@@ -485,21 +479,31 @@ class _ThoughtProcess extends StatefulWidget {
   State<_ThoughtProcess> createState() => _ThoughtProcessState();
 }
 
-class _ThoughtProcessState extends State<_ThoughtProcess> with SingleTickerProviderStateMixin {
+class _ThoughtProcessState extends State<_ThoughtProcess> {
   bool? _open; // null = automatic: open while thinking, closed after
-  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
-    ..repeat(reverse: true);
 
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
+  /// What the live animation shows: reading sources first, then thinking (or checking maths).
+  Doing get _doing {
+    final m = widget.message;
+    if (m.thinking.isNotEmpty) return Doing.thinking;
+    if (m.steps.isEmpty) return Doing.reading;
+    return switch (m.steps.last.type) {
+      'check' => Doing.checking,
+      'memory' => Doing.searching,
+      _ => Doing.thinking,
+    };
   }
 
   String get _label {
     final m = widget.message;
-    if (widget.active)
-      return m.thinking.isNotEmpty ? 'Thinking…' : (m.steps.isEmpty ? 'Searching your sources…' : 'Thinking…');
+    if (widget.active) {
+      return switch (_doing) {
+        Doing.reading => 'Reading your sources…',
+        Doing.checking => 'Checking the maths…',
+        Doing.searching => 'Remembering what you like…',
+        _ => 'Thinking…',
+      };
+    }
     final secs = m.thoughtFor?.inSeconds;
     if (m.thinking.isNotEmpty) return secs != null && secs > 0 ? 'Thought for ${secs}s' : 'Thoughts';
     return m.steps.isNotEmpty ? m.steps.first.label : 'Thoughts';
@@ -524,10 +528,7 @@ class _ThoughtProcessState extends State<_ThoughtProcess> with SingleTickerProvi
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   widget.active
-                      ? FadeTransition(
-                          opacity: Tween(begin: .35, end: 1.0).animate(_pulse),
-                          child: Icon(Icons.auto_awesome, size: 16, color: v.link),
-                        )
+                      ? ActivityGlyph(_doing, size: 18, color: v.link)
                       : Icon(Icons.auto_awesome_outlined, size: 16, color: v.iconMuted),
                   const SizedBox(width: 8),
                   Text(
@@ -561,7 +562,11 @@ class _ThoughtProcessState extends State<_ThoughtProcess> with SingleTickerProvi
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Icon(
-                                  switch (s.type) { 'memory' => Icons.person_outline, 'check' => Icons.calculate_outlined, _ => Icons.search_rounded },
+                                  switch (s.type) {
+                                    'memory' => Icons.person_outline,
+                                    'check' => Icons.calculate_outlined,
+                                    _ => Icons.search_rounded,
+                                  },
                                   size: 16,
                                   color: v.iconMuted,
                                 ),
@@ -617,15 +622,11 @@ class _CursorState extends State<_Cursor> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  // While the answer streams in, a small pencil keeps writing under it.
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _c,
-    child: Container(
-      width: 10,
-      height: 10,
-      margin: const EdgeInsets.only(top: 2),
-      decoration: BoxDecoration(color: context.v.textStrong, shape: BoxShape.circle),
-    ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: ActivityGlyph(Doing.writing, size: 20, color: context.v.iconMuted),
   );
 }
 
@@ -918,6 +919,44 @@ class _ZeroState extends StatelessWidget {
 /// Thinking effort stops on the slider, lowest to highest; null (not on the slider) = the model's default.
 const _effortLevels = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const _effortNames = ['Off', 'Low', 'Medium', 'High', 'XHigh', 'Max'];
+const _effortHints = [
+  'Answers straight away',
+  'A quick think first',
+  'Balanced',
+  'Thinks longer on hard questions',
+  'Longest thinking (models that support it)',
+  'Maximum thinking (models that support it)',
+];
+
+/// Phones: thinking effort as a bottom drawer with big rows, instead of the desktop slider menu.
+Future<void> showEffortSheet(BuildContext context, NotebookStore store) => showVSheet<void>(
+  context,
+  title: 'Thinking effort',
+  builder: (c) => ListenableBuilder(
+    listenable: store,
+    builder: (c, _) {
+      final v = c.v;
+      Widget row(String? value, String name, String hint) {
+        final on = store.reasoningEffort == value;
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+          title: Text(name, style: vText(16, 22, weight: on ? FontWeight.w600 : FontWeight.w400, color: v.textStrong)),
+          subtitle: Text(hint, style: vText(13, 18, color: v.textMuted)),
+          trailing: on ? Icon(Icons.check_rounded, color: v.primary) : null,
+          onTap: () {
+            store.setReasoningEffort(value);
+            Navigator.pop(c);
+          },
+        );
+      }
+
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        row(null, 'Auto', "The model's default"),
+        for (var k = 0; k < _effortLevels.length; k++) row(_effortLevels[k], _effortNames[k], _effortHints[k]),
+      ]);
+    },
+  ),
+);
 
 String _effortLabel(String? e) => e == null ? 'Auto' : _effortNames[_effortLevels.indexOf(e)];
 
@@ -931,9 +970,7 @@ class _EffortControl extends StatelessWidget {
     final v = context.v;
     return MenuAnchor(
       alignmentOffset: const Offset(0, 8),
-      style: MenuStyle(
-        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-      ),
+      style: MenuStyle(shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
       menuChildren: [_EffortSlider(store: store)],
       builder: (context, controller, _) => Tooltip(
         message: 'Thinking effort',
@@ -985,9 +1022,15 @@ class _EffortSlider extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text('Thinking effort', style: vText(14, 20, weight: FontWeight.w500, color: v.textStrong)),
+                    Text(
+                      'Thinking effort',
+                      style: vText(14, 20, weight: FontWeight.w500, color: v.textStrong),
+                    ),
                     const Spacer(),
-                    Text(_effortLabel(effort), style: vText(14, 20, weight: FontWeight.w500, color: v.link)),
+                    Text(
+                      _effortLabel(effort),
+                      style: vText(14, 20, weight: FontWeight.w500, color: v.link),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -1039,10 +1082,7 @@ class _EffortSlider extends StatelessWidget {
                     Expanded(
                       child: Text('Auto (model default)', style: vText(13, 18, color: v.textStrong)),
                     ),
-                    Switch(
-                      value: auto,
-                      onChanged: (on) => store.setReasoningEffort(on ? null : _effortLevels[i]),
-                    ),
+                    Switch(value: auto, onChanged: (on) => store.setReasoningEffort(on ? null : _effortLevels[i])),
                   ],
                 ),
                 Text(
@@ -1077,6 +1117,7 @@ class _QueryBox extends StatelessWidget {
     final v = context.v;
     final responding = store.responding;
     final n = store.selectedSources.length;
+    if (isPhone(context)) return _phone(context);
     return LayoutBuilder(
       builder: (context, c) {
         final pad = c.maxWidth > 700 ? ((c.maxWidth - 760) / 2).clamp(24.0, double.infinity) : 12.0;
@@ -1088,7 +1129,7 @@ class _QueryBox extends StatelessWidget {
             decoration: BoxDecoration(
               color: v.tonal,
               borderRadius: BorderRadius.circular(store.pending.isEmpty ? 32 : 24),
-              border: Border.all(color: store.incognito ? v.textMuted : v.outline),
+              border: Border.all(color: v.outline),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1160,6 +1201,170 @@ class _QueryBox extends StatelessWidget {
       },
     );
   }
+}
+
+extension on _QueryBox {
+  /// Phones: the text gets the whole first row and grows; the tools sit on a second row underneath
+  /// (+ · effort ……… mic · send), as in other chat apps.
+  Widget _phone(BuildContext context) {
+    final v = context.v;
+    final responding = store.responding;
+    final canSend = enabled && !(!responding && store.attachmentsUploading);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+        decoration: BoxDecoration(
+          color: v.tonal,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: v.outline),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 0), child: PendingAttachmentStrip(store: store)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: TextField(
+              controller: controller,
+              focusNode: focus,
+              enabled: enabled && !responding,
+              minLines: 1,
+              maxLines: 8,
+              textCapitalization: TextCapitalization.sentences,
+              style: vText(17, 24, color: v.textStrong),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                hintText: responding ? 'Responding…' : (enabled ? 'Ask anything' : 'Add a source to get started'),
+              ),
+            ),
+          ),
+          Row(children: [
+            _RoundTool(
+              tooltip: 'Add photos or files',
+              icon: Icons.add_rounded,
+              onPressed: enabled && !responding ? () => showAttachSheet(context, store) : null,
+            ),
+            const SizedBox(width: 6),
+            _ToolChip(
+              icon: Icons.psychology_outlined,
+              label: _effortLabel(store.reasoningEffort),
+              onPressed: () => showEffortSheet(context, store),
+            ),
+            const Spacer(),
+            _MicButton(controller: controller, enabled: enabled && !responding),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton.filled(
+                tooltip: responding ? 'Stop' : 'Send',
+                style: IconButton.styleFrom(
+                  backgroundColor: v.primary,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: v.outline,
+                ),
+                onPressed: !canSend ? null : (responding ? store.stop : () => onSend()),
+                icon: Icon(responding ? Icons.stop_rounded : Icons.arrow_upward_rounded, size: 22),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class _RoundTool extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  const _RoundTool({required this.tooltip, required this.icon, this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 40,
+    height: 40,
+    child: IconButton.outlined(
+      tooltip: tooltip,
+      style: IconButton.styleFrom(side: BorderSide(color: context.v.outline)),
+      onPressed: onPressed,
+      icon: Icon(icon, size: 22, color: context.v.textStrong),
+    ),
+  );
+}
+
+class _ToolChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  const _ToolChip({required this.icon, required this.label, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    return Material(
+      color: Colors.transparent,
+      shape: StadiumBorder(side: BorderSide(color: v.outline)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onPressed,
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18, color: v.iconMuted),
+            const SizedBox(width: 6),
+            Text(label, style: vText(14, 20, color: v.textStrong)),
+            Icon(Icons.expand_more_rounded, size: 18, color: v.iconMuted),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dictation: tap to talk, tap again to stop. Pulses with your voice while listening.
+class _MicButton extends StatelessWidget {
+  final TextEditingController controller;
+  final bool enabled;
+  const _MicButton({required this.controller, required this.enabled});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Dictation.I,
+    builder: (context, _) {
+      final v = context.v;
+      final d = Dictation.I;
+      return Stack(alignment: Alignment.center, children: [
+        if (d.listening)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            width: 40 + 14 * d.level,
+            height: 40 + 14 * d.level,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: v.primary.withValues(alpha: .22)),
+          ),
+        SizedBox(
+          width: 40,
+          height: 40,
+          child: IconButton(
+            tooltip: d.listening ? 'Stop dictation' : 'Dictate',
+            onPressed: !enabled && !d.listening
+                ? null
+                : () async {
+                    final err = await Dictation.I.toggle(controller);
+                    if (err != null && context.mounted) toast(context, err, level: 'error');
+                  },
+            icon: Icon(d.listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                size: 22, color: d.listening ? v.primary : v.iconMuted),
+          ),
+        ),
+      ]);
+    },
+  );
 }
 
 class _ChatMenu extends StatelessWidget {

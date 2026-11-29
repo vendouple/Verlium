@@ -72,8 +72,8 @@ $widgetKitCss</style>
     obs&&obs.disconnect();
     try{renderMathInElement(root,{throwOnError:false,strict:false,trust:true,
       ignoredTags:['script','noscript','style','textarea','pre','code','option','svg'],
-      delimiters:[{left:'\$\$',right:'\$\$',display:true},{left:'\\[',right:'\\]',display:true},
-        {left:'\\(',right:'\\)',display:false},{left:'\$',right:'\$',display:false}]})}catch(e){}
+      delimiters:[{left:'\$\$',right:'\$\$',display:true},{left:'\\\\[',right:'\\\\]',display:true},
+        {left:'\\\\(',right:'\\\\)',display:false},{left:'\$',right:'\$',display:false}]})}catch(e){}
     obs&&obs.observe(root,{childList:true,subtree:true,characterData:true});report()}
   function later(){if(!queued){queued=true;requestAnimationFrame(tex)}}
   obs=new MutationObserver(later);
@@ -92,7 +92,11 @@ class HtmlWidgetView extends StatefulWidget {
 }
 
 class _HtmlWidgetViewState extends State<HtmlWidgetView> {
-  double _height = 320;
+  /// Last measured height of each widget. The chat list rebuilds items as they scroll back into view; starting
+  /// them at their real height (not 320 then the real one) is what keeps scrolling from jumping.
+  static final _heights = <int, double>{};
+  int get _key => Object.hash(widget.html, widget.fullscreen);
+  late double _height = _heights[_key] ?? 320;
   bool _source = false, _loaded = false;
   String? _jsError, _status;
   int _reload = 0;
@@ -141,7 +145,12 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
   void _scrollChat(double dy) {
     final pos = Scrollable.maybeOf(context)?.position;
     if (pos == null) return;
-    pos.jumpTo((pos.pixels + dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    // Same path as a wheel over the rest of the chat, so it scrolls the same way.
+    if (pos is ScrollPositionWithSingleContext) {
+      pos.pointerScroll(dy);
+    } else {
+      pos.jumpTo((pos.pixels + dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    }
   }
 
   void _openFullscreen() => showDialog(
@@ -231,8 +240,7 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
             ]),
           )
         else
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
+          SizedBox(
             height: _height.clamp(60, widget.fullscreen ? 2000 : 900),
             child: Stack(children: [
               if (_inView || widget.fullscreen) InAppWebView(
@@ -253,8 +261,9 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
                   c.addJavaScriptHandler(
                     handlerName: 'height',
                     callback: (a) {
-                      final h = (a.first as num).toDouble();
-                      if (mounted) setState(() => _height = h + 2);
+                      final h = (a.first as num).toDouble() + 2;
+                      _heights[_key] = h;
+                      if (mounted && (h - _height).abs() > 1) setState(() => _height = h);
                     },
                   );
                   c.addJavaScriptHandler(

@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -39,6 +41,77 @@ Future<void> pickChatAttachments(BuildContext context, NotebookStore store) asyn
   if (files.isEmpty) return;
   final read = [for (final f in files) (f.name, await f.readAsBytes())];
   if (context.mounted) _attachAll(context, store, read);
+}
+
+bool get _hasCamera => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+Future<void> _attachPicked(BuildContext context, NotebookStore store, List<XFile> files) async {
+  if (files.isEmpty) return;
+  final read = [for (final f in files) (f.name, await f.readAsBytes())];
+  if (context.mounted) _attachAll(context, store, read);
+}
+
+/// The composer's "+" on phones: Camera / Photos / Files, like other chat apps.
+Future<void> showAttachSheet(BuildContext context, NotebookStore store) async {
+  final picker = ImagePicker();
+  final choice = await showVSheet<String>(
+    context,
+    builder: (c) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(children: [
+        if (_hasCamera) _AttachTile(icon: Icons.photo_camera_outlined, label: 'Camera', value: 'camera'),
+        _AttachTile(icon: Icons.photo_library_outlined, label: 'Photos', value: 'photos'),
+        _AttachTile(icon: Icons.folder_open_outlined, label: 'Files', value: 'files'),
+      ]),
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+  try {
+    switch (choice) {
+      case 'camera':
+        final f = await picker.pickImage(source: ImageSource.camera, imageQuality: 88, maxWidth: 2400);
+        if (f != null && context.mounted) await _attachPicked(context, store, [f]);
+      case 'photos':
+        final fs = await picker.pickMultipleMedia(imageQuality: 88, maxWidth: 2400);
+        if (context.mounted) await _attachPicked(context, store, fs);
+      case 'files':
+        await pickChatAttachments(context, store);
+    }
+  } catch (e) {
+    if (context.mounted) toast(context, "Couldn't open the ${choice == 'camera' ? 'camera' : 'picker'}: $e", level: 'error');
+  }
+}
+
+class _AttachTile extends StatelessWidget {
+  final IconData icon;
+  final String label, value;
+  const _AttachTile({required this.icon, required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Material(
+          color: v.tonal,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: () => Navigator.pop(context, value),
+            child: SizedBox(
+              height: 92,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon, size: 28, color: v.textStrong),
+                const SizedBox(height: 8),
+                Text(label, style: vText(14, 20, color: v.textStrong)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> attachDropped(BuildContext context, NotebookStore store, List<dynamic> xfiles) async {

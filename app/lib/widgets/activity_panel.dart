@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../state/activity_store.dart';
 import '../state/notices.dart';
 import '../theme.dart';
+import 'activity_glyphs.dart';
 import 'notice_host.dart';
 
 const _mono = TextStyle(fontFamily: 'Consolas', fontFamilyFallback: ['Cascadia Mono', 'Roboto Mono', 'monospace']);
@@ -233,7 +234,15 @@ class ActivityButton extends StatelessWidget {
             child: Stack(alignment: Alignment.center, children: [
               if (store.busy)
                 SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2, color: v.primary)),
-              Icon(err ? Icons.error_outline : Icons.bolt_rounded, size: 18, color: err ? v.error : v.iconMuted),
+              if (err)
+                Icon(Icons.error_outline, size: 18, color: v.error)
+              else
+                // Reading a source → book; making Studio output → pencil.
+                ActivityGlyph(
+                  store.jobs.any((j) => j.kind == 'ingest') ? Doing.reading : Doing.writing,
+                  size: 16,
+                  color: v.iconMuted,
+                ),
               Positioned(
                 right: -2,
                 top: -2,

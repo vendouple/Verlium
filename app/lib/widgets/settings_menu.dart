@@ -43,6 +43,12 @@ void _open(BuildContext context, String v) {
   }
 }
 
+/// The ⚙ menu as a bottom sheet (phones, and the notebook drawer's Settings row).
+Future<void> showSettingsSheet(BuildContext context) async {
+  final v = await showVSheet<String>(context, builder: (_) => const _SettingsSheet());
+  if (v != null && context.mounted) _open(context, v);
+}
+
 /// ⚙ menu (UI-SPEC §3.1, Verlium version). A popup menu on desktop, a bottom sheet on phones.
 class SettingsButton extends StatelessWidget {
   const SettingsButton({super.key});
@@ -53,10 +59,7 @@ class SettingsButton extends StatelessWidget {
       return IconButton(
         tooltip: 'Settings',
         icon: Icon(Icons.settings_outlined, color: context.v.iconMuted),
-        onPressed: () async {
-          final v = await showVSheet<String>(context, builder: (_) => const _SettingsSheet());
-          if (v != null && context.mounted) _open(context, v);
-        },
+        onPressed: () => showSettingsSheet(context),
       );
     }
     return PopupMenuButton<String>(
