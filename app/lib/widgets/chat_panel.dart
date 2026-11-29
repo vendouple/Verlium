@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -58,6 +58,7 @@ class _ChatPanelState extends State<ChatPanel> {
   // and to take a picture of part of one).
   final Map<String, GlobalKey> _userKeys = {}, _answerKeys = {};
   String _selected = ''; // current text selection in the chat
+  Object? _selectedIn; // the region holding it: an answer's id, or 'chat' for the rest
   Offset? _askAt; // where the "Ask about this" chip sits (desktop, after selecting with the mouse)
   String? _snipping; // answer being boxed for "ask about part of this"
   final Map<String, Uint8List> _snips = {}; // picture of the boxed part, by answer
@@ -216,9 +217,62 @@ class _ChatPanelState extends State<ChatPanel> {
     return last;
   }
 
+  /// Each answer is its own selection region (so *Select all* takes just that answer); the rest of the chat is
+  /// one more. Clearing a region that doesn't hold the selection leaves it alone.
+  void _onSelection(Object region, SelectedContent? s) {
+    final text = s?.plainText ?? '';
+    if (text.trim().isNotEmpty) {
+      _selected = text;
+      _selectedIn = region;
+      return;
+    }
+    if (_selectedIn != region) return;
+    _selected = '';
+    _selectedIn = null;
+    if (_askAt != null) setState(() => _askAt = null);
+  }
+
+  /// Right-click / long-press menu: the usual items, *Select all* for the answer under the pointer (then the
+  /// "Ask about this" chip appears), and *Ask about this* once something is selected.
+  Widget _selectionMenu(BuildContext context, SelectableRegionState state, Object region) {
+    final at = state.contextMenuAnchors.primaryAnchor;
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: [
+        for (final b in state.contextMenuButtonItems)
+          b.type == ContextMenuButtonType.selectAll
+              ? b.copyWith(onPressed: () {
+                  b.onPressed?.call();
+                  _offerAskAt(at);
+                })
+              : b,
+        if (_selected.trim().isNotEmpty && _selectedIn == region)
+          ContextMenuButtonItem(
+            label: 'Ask about this',
+            onPressed: () {
+              state.hideToolbar();
+              _askAboutSelection(at);
+            },
+          ),
+      ],
+    );
+  }
+
+  /// Desktop: shows the "Ask about this" chip at a point on screen once the selection has settled.
+  void _offerAskAt(Offset global) {
+    if (isPhone(context)) return; // phones show the menu again, with "Ask about this" in it
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _selected.trim().isEmpty || _snipping != null) return;
+      final box = context.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) return;
+      setState(() => _askAt = box.globalToLocal(global));
+    });
+  }
+
   void _askAboutSelection(Offset global) {
     final quote = _selected.trim();
-    final m = _answerAt(global);
+    final region = _selectedIn;
+    final m = (region is String ? store.messages.where((m) => m.id == region).firstOrNull : null) ?? _answerAt(global);
     setState(() => _askAt = null);
     if (quote.isEmpty || m == null || m.streaming) return;
     if (isPhone(context)) {
@@ -402,25 +456,8 @@ class _ChatPanelState extends State<ChatPanel> {
                         }
                       }),
               child: SelectionArea(
-                onSelectionChanged: (s) {
-                  _selected = s?.plainText ?? '';
-                  if (_selected.trim().isEmpty && _askAt != null) setState(() => _askAt = null);
-                },
-                contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
-                  anchors: state.contextMenuAnchors,
-                  buttonItems: [
-                    ...state.contextMenuButtonItems,
-                    if (_selected.trim().isNotEmpty)
-                      ContextMenuButtonItem(
-                        label: 'Ask about this',
-                        onPressed: () {
-                          final at = state.contextMenuAnchors.primaryAnchor;
-                          state.hideToolbar();
-                          _askAboutSelection(at);
-                        },
-                      ),
-                  ],
-                ),
+                onSelectionChanged: (s) => _onSelection('chat', s),
+                contextMenuBuilder: (context, state) => _selectionMenu(context, state, 'chat'),
                 child: ListView(
                   controller: _scroll,
                   // Keep nearby answers built: rebuilding rich answers (maths, charts, widgets) as they scroll back
@@ -486,9 +523,13 @@ class _ChatPanelState extends State<ChatPanel> {
             _ThoughtProcess(message: m, active: thinkingNow),
           if (m.content.isNotEmpty)
             Stack(children: [
-              RepaintBoundary(
-                key: _keyFor(_answerKeys, m.id),
-                child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+              SelectionArea(
+                onSelectionChanged: (s) => _onSelection(m.id, s),
+                contextMenuBuilder: (context, state) => _selectionMenu(context, state, m.id),
+                child: RepaintBoundary(
+                  key: _keyFor(_answerKeys, m.id),
+                  child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+                ),
               ),
               if (_snipping == m.id) Positioned.fill(child: SnipOverlay(onDone: (r) => _snipDone(m, r))),
             ]),

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../state/compat.dart';
 import '../state/updates.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// Home-screen cards for a new app build and a server update. Each can be dismissed until the next check.
+/// Home-screen cards for an app/server mismatch, a new app build and a server update. Update cards can be
+/// dismissed until the next check; the mismatch card (read-only or incompatible) stays until
+/// it's fixed.
 class UpdateBanners extends StatefulWidget {
   const UpdateBanners({super.key});
 
@@ -19,15 +22,40 @@ class _UpdateBannersState extends State<UpdateBanners> {
   void initState() {
     super.initState();
     Updates.I.check();
+    Compat.I.check();
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Updates.I,
+        listenable: Listenable.merge([Updates.I, Compat.I]),
         builder: (context, _) {
           final u = Updates.I;
           final server = u.server;
+          final c = Compat.I.result;
           return Column(children: [
+            if (c.level != CompatLevel.ok)
+              _Card(
+                icon: Icons.sync_problem_rounded,
+                title: c.title ?? 'App and server versions differ',
+                body: [
+                  c.message ?? '',
+                  if (c.updateApp && u.installing) 'Downloading and installing…',
+                  if (!c.updateApp && u.serverUpdating) 'Updating; the server restarts and is back in about a minute…',
+                  if (!c.updateApp && server != null && !server.updatable)
+                    server.note ?? 'Update it on the VPS with infra/deploy.sh.',
+                ].where((s) => s.isNotEmpty).join(' '),
+                busy: c.updateApp ? u.installing : u.serverUpdating,
+                action: c.updateApp
+                    ? (u.appAvailable ? 'Update app' : null)
+                    : (server != null && server.updatable ? 'Update server' : null),
+                onAction: c.updateApp
+                    ? u.installApp
+                    : () async {
+                        await u.updateServer();
+                        await Compat.I.check();
+                      },
+                onDismiss: null,
+              ),
             if (u.appAvailable && !_hideApp)
               _Card(
                 icon: Icons.system_update_alt_rounded,
@@ -75,7 +103,7 @@ class _Card extends StatelessWidget {
   final String? action;
   final bool busy;
   final VoidCallback? onAction;
-  final VoidCallback onDismiss;
+  final VoidCallback? onDismiss;
   const _Card(
       {required this.icon,
       required this.title,
@@ -110,7 +138,8 @@ class _Card extends StatelessWidget {
           )
         else ...[
           if (action != null) FilledButton(onPressed: onAction, child: Text(action!)),
-          IconButton(tooltip: 'Not now', icon: const Icon(Icons.close, size: 18), onPressed: onDismiss),
+          if (onDismiss != null)
+            IconButton(tooltip: 'Not now', icon: const Icon(Icons.close, size: 18), onPressed: onDismiss),
         ],
       ]),
     );

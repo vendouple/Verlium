@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -262,8 +264,10 @@ class AskChip extends StatelessWidget {
   }
 }
 
-/// Covers an answer while you drag a box round the part you mean (maths, a visual, anything that can't be
-/// selected as text). Calls [onDone] with the box in the answer's coordinates, or null when cancelled.
+/// Covers an answer while you box the part you mean (maths, a visual, anything that can't be selected as text).
+/// Drag to draw the box; then drag inside it to move it, or its corners and edges to resize it. Dragging near the
+/// top or bottom of the chat scrolls it, so the box can cover more than one screen; the mouse wheel scrolls too.
+/// *Ask about this* (or Enter) calls [onDone] with the box in the answer's coordinates; cancel (or Esc) with null.
 class SnipOverlay extends StatefulWidget {
   final void Function(Rect? rect) onDone;
   const SnipOverlay({super.key, required this.onDone});
@@ -272,9 +276,21 @@ class SnipOverlay extends StatefulWidget {
   State<SnipOverlay> createState() => _SnipOverlayState();
 }
 
+enum _Grip { draw, move, tl, tr, bl, br, t, b, l, r }
+
 class _SnipOverlayState extends State<SnipOverlay> {
-  Offset? _a, _b;
+  static const _handle = 14.0; // how close to a corner or edge counts as grabbing it
+  static const _edge = 56.0; // distance from the chat's top/bottom where dragging scrolls it
+  static const _minSize = 12.0;
+
   final _focus = FocusNode();
+  Rect? _rect;
+  _Grip? _grip; // what's being dragged
+  _Grip? _hover;
+  Rect? _from; // the box when the drag started
+  Offset _start = Offset.zero; // where the drag started (local)
+  Offset? _global; // pointer during the drag
+  Timer? _auto;
 
   @override
   void initState() {
@@ -284,11 +300,119 @@ class _SnipOverlayState extends State<SnipOverlay> {
 
   @override
   void dispose() {
+    _auto?.cancel();
     _focus.dispose();
     super.dispose();
   }
 
-  Rect? get _rect => _a == null || _b == null ? null : Rect.fromPoints(_a!, _b!);
+  Size get _size => (context.findRenderObject() as RenderBox).size;
+
+  bool get _ready => _rect != null && _grip == null && _rect!.width >= _minSize && _rect!.height >= _minSize;
+
+  _Grip _gripAt(Offset p) {
+    final r = _rect;
+    if (r == null) return _Grip.draw;
+    bool near(double a, double b) => (a - b).abs() <= _handle;
+    final inX = p.dx >= r.left - _handle && p.dx <= r.right + _handle;
+    final inY = p.dy >= r.top - _handle && p.dy <= r.bottom + _handle;
+    if (!inX || !inY) return _Grip.draw;
+    final l = near(p.dx, r.left), rt = near(p.dx, r.right), t = near(p.dy, r.top), b = near(p.dy, r.bottom);
+    if (t && l) return _Grip.tl;
+    if (t && rt) return _Grip.tr;
+    if (b && l) return _Grip.bl;
+    if (b && rt) return _Grip.br;
+    if (t) return _Grip.t;
+    if (b) return _Grip.b;
+    if (l) return _Grip.l;
+    if (rt) return _Grip.r;
+    return r.contains(p) ? _Grip.move : _Grip.draw;
+  }
+
+  void _dragTo(Offset p) {
+    final bounds = Offset.zero & _size;
+    p = Offset(p.dx.clamp(0, bounds.width), p.dy.clamp(0, bounds.height));
+    final f = _from ?? Rect.fromPoints(_start, _start);
+    final Rect r;
+    switch (_grip) {
+      case _Grip.draw || null:
+        r = Rect.fromPoints(_start, p);
+      case _Grip.move:
+        final d = p - _start;
+        r = f.shift(Offset(d.dx.clamp(-f.left, bounds.width - f.right), d.dy.clamp(-f.top, bounds.height - f.bottom)));
+      case _Grip.tl:
+        r = Rect.fromPoints(p, f.bottomRight);
+      case _Grip.tr:
+        r = Rect.fromPoints(Offset(f.left, p.dy), Offset(p.dx, f.bottom));
+      case _Grip.bl:
+        r = Rect.fromPoints(Offset(p.dx, f.top), Offset(f.right, p.dy));
+      case _Grip.br:
+        r = Rect.fromPoints(f.topLeft, p);
+      case _Grip.t:
+        r = Rect.fromPoints(Offset(f.left, p.dy), f.bottomRight);
+      case _Grip.b:
+        r = Rect.fromPoints(f.topLeft, Offset(f.right, p.dy));
+      case _Grip.l:
+        r = Rect.fromPoints(Offset(p.dx, f.top), f.bottomRight);
+      case _Grip.r:
+        r = Rect.fromPoints(f.topLeft, Offset(p.dx, f.bottom));
+    }
+    setState(() => _rect = r.intersect(bounds));
+  }
+
+  void _panStart(DragStartDetails d) {
+    _grip = _gripAt(d.localPosition);
+    _from = _rect;
+    _start = d.localPosition;
+    _global = d.globalPosition;
+    if (_grip == _Grip.draw) _rect = Rect.fromPoints(_start, _start);
+    _auto ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _autoScroll());
+    setState(() {});
+  }
+
+  void _panUpdate(DragUpdateDetails d) {
+    _global = d.globalPosition;
+    _dragTo(d.localPosition);
+  }
+
+  void _panEnd() {
+    _auto?.cancel();
+    _auto = null;
+    _global = null;
+    setState(() {
+      // A click without a real drag keeps the previous box.
+      if (_rect != null && (_rect!.width < _minSize || _rect!.height < _minSize)) _rect = _from;
+      _grip = null;
+    });
+  }
+
+  /// Scrolls the chat while the pointer is held near its top or bottom, keeping the box under the pointer.
+  void _autoScroll() {
+    final g = _global;
+    if (g == null || !mounted) return;
+    final scrollable = Scrollable.maybeOf(context);
+    final view = scrollable?.context.findRenderObject() as RenderBox?;
+    if (scrollable == null || view == null || !view.attached) return;
+    final top = view.localToGlobal(Offset.zero).dy, bottom = top + view.size.height;
+    var speed = 0.0;
+    if (g.dy < top + _edge) speed = -(top + _edge - g.dy).clamp(0, _edge * 2) / _edge * 20;
+    if (g.dy > bottom - _edge) speed = (g.dy - (bottom - _edge)).clamp(0, _edge * 2) / _edge * 20;
+    if (speed == 0) return;
+    final pos = scrollable.position;
+    final to = (pos.pixels + speed).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (to == pos.pixels) return;
+    pos.jumpTo(to);
+    final me = context.findRenderObject() as RenderBox?;
+    if (me != null && me.attached) _dragTo(me.globalToLocal(g));
+  }
+
+  MouseCursor _cursor(_Grip? g) => switch (g) {
+        _Grip.move => _grip == _Grip.move ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
+        _Grip.tl || _Grip.br => SystemMouseCursors.resizeUpLeftDownRight,
+        _Grip.tr || _Grip.bl => SystemMouseCursors.resizeUpRightDownLeft,
+        _Grip.t || _Grip.b => SystemMouseCursors.resizeUpDown,
+        _Grip.l || _Grip.r => SystemMouseCursors.resizeLeftRight,
+        _ => SystemMouseCursors.precise,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -296,49 +420,129 @@ class _SnipOverlayState extends State<SnipOverlay> {
     return Focus(
       focusNode: _focus,
       onKeyEvent: (_, e) {
-        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+        if (e is! KeyDownEvent) return KeyEventResult.ignored;
+        if (e.logicalKey == LogicalKeyboardKey.escape) {
           widget.onDone(null);
+          return KeyEventResult.handled;
+        }
+        if ((e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter) && _ready) {
+          widget.onDone(_rect);
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       },
-      child: MouseRegion(
-        cursor: SystemMouseCursors.precise,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onPanStart: (d) => setState(() => _a = _b = d.localPosition),
-          onPanUpdate: (d) => setState(() => _b = d.localPosition),
-          onPanEnd: (_) {
-            final r = _rect;
-            widget.onDone(r != null && r.width > 8 && r.height > 8 ? r : null);
-          },
-          child: Stack(children: [
-            Positioned.fill(child: CustomPaint(painter: _SnipPainter(_rect, v.primary))),
-            if (_rect == null)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Material(
-                  color: v.panel,
-                  shape: StadiumBorder(side: BorderSide(color: v.outline)),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text('Drag over the part you want to ask about', style: vText(13, 18, color: v.textStrong)),
-                      IconButton(
-                        tooltip: 'Cancel (Esc)',
-                        iconSize: 18,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => widget.onDone(null),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ]),
+      child: LayoutBuilder(builder: (context, c) {
+        final r = _rect;
+        // The buttons sit under the box, or above it when the box reaches the bottom of the answer.
+        final barBelow = r != null && r.bottom + 52 <= c.maxHeight;
+        // The buttons are siblings of the drag area, not inside it, so they take taps.
+        return Stack(clipBehavior: Clip.none, children: [
+              Positioned.fill(
+                child: MouseRegion(
+                  cursor: _cursor(_grip ?? _hover),
+                  onHover: (e) {
+                    final g = _gripAt(e.localPosition);
+                    if (g != _hover) setState(() => _hover = g);
+                  },
+                  child: RawGestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    gestures: {
+                      _EagerPan: GestureRecognizerFactoryWithHandlers<_EagerPan>(_EagerPan.new, (g) {
+                        g
+                          ..onStart = _panStart
+                          ..onUpdate = _panUpdate
+                          ..onEnd = ((_) => _panEnd())
+                          ..onCancel = _panEnd;
+                      }),
+                    },
+                    child: CustomPaint(painter: _SnipPainter(r, v.primary, handles: r != null)),
                   ),
                 ),
               ),
-          ]),
-        ),
-      ),
+              if (r == null)
+                Positioned(
+                  // At the bottom, next to the box button that started this (the top may be off screen).
+                  bottom: 8,
+                  right: 8,
+                  child: _Pill(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(
+                        child: Text('Drag over the part you want to ask about',
+                            style: vText(13, 18, color: v.textStrong)),
+                      ),
+                      _closeButton(),
+                    ]),
+                  ),
+                )
+              else if (_ready)
+                Positioned(
+                  top: barBelow ? r.bottom + 8 : null,
+                  bottom: barBelow ? null : (c.maxHeight - r.top + 8).clamp(8.0, double.infinity),
+                  right: (c.maxWidth - r.right).clamp(0.0, double.infinity),
+                  child: _Pill(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () => widget.onDone(_rect),
+                        icon: const Icon(Icons.format_quote_rounded, size: 16),
+                        label: const Text('Ask about this'),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Draw again',
+                        iconSize: 18,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _rect = null),
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                      _closeButton(),
+                    ]),
+                  ),
+                ),
+            ]);
+      }),
+    );
+  }
+
+  Widget _closeButton() => IconButton(
+        tooltip: 'Cancel (Esc)',
+        iconSize: 18,
+        visualDensity: VisualDensity.compact,
+        onPressed: () => widget.onDone(null),
+        icon: const Icon(Icons.close_rounded),
+      );
+}
+
+/// A pan that claims the pointer as soon as it goes down, so drawing the box wins over scrolling the chat
+/// (a vertical touch drag would otherwise scroll it). The chat still scrolls with the mouse wheel, and by
+/// dragging near its top or bottom edge.
+class _EagerPan extends PanGestureRecognizer {
+  _EagerPan() {
+    dragStartBehavior = DragStartBehavior.down; // the box starts where you pressed, not after the slop
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  String get debugDescription => 'eager pan';
+}
+
+class _Pill extends StatelessWidget {
+  final Widget child;
+  const _Pill({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    return Material(
+      color: v.panel,
+      elevation: 3,
+      shape: StadiumBorder(side: BorderSide(color: v.outline)),
+      child: Padding(padding: const EdgeInsets.fromLTRB(12, 4, 4, 4), child: child),
     );
   }
 }
@@ -346,7 +550,8 @@ class _SnipOverlayState extends State<SnipOverlay> {
 class _SnipPainter extends CustomPainter {
   final Rect? rect;
   final Color color;
-  _SnipPainter(this.rect, this.color);
+  final bool handles;
+  _SnipPainter(this.rect, this.color, {this.handles = false});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -356,17 +561,28 @@ class _SnipPainter extends CustomPainter {
       canvas.drawPath(all, shade);
       return;
     }
-    final hole = Path()..addRRect(RRect.fromRectAndRadius(rect!, const Radius.circular(6)));
+    final r = rect!;
+    final hole = Path()..addRRect(RRect.fromRectAndRadius(r, const Radius.circular(6)));
     canvas.drawPath(Path.combine(PathOperation.difference, all, hole), shade);
-    canvas.drawRRect(RRect.fromRectAndRadius(rect!, const Radius.circular(6)),
+    canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(6)),
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2);
+    if (!handles) return;
+    final fill = Paint()..color = color;
+    final ring = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    for (final p in [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
+      canvas.drawCircle(p, 5, fill);
+      canvas.drawCircle(p, 5, ring);
+    }
   }
 
   @override
-  bool shouldRepaint(_SnipPainter old) => old.rect != rect;
+  bool shouldRepaint(_SnipPainter old) => old.rect != rect || old.handles != handles;
 }
 
 /// PNG of [rect] inside the RepaintBoundary under [key].

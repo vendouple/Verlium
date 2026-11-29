@@ -6,6 +6,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../state/compat.dart';
+import '../state/updates.dart' show appVersion;
+
 class ApiException implements Exception {
   final int status;
   final String message;
@@ -71,15 +74,24 @@ class Api {
     await _storage.delete(key: 'api_token');
   }
 
-  Map<String, String> get _headers => {'Authorization': 'Bearer $_token', 'Content-Type': 'application/json'};
+  Map<String, String> get _headers =>
+      {'Authorization': 'Bearer $_token', 'Content-Type': 'application/json', 'X-Verlium-App': appVersion};
+
+  /// Refuses requests the server and this app don't support together (see state/compat.dart).
+  void _guard(String method, String path) {
+    final why = Compat.I.blocked(method, path);
+    if (why != null) throw ApiException(426, why);
+  }
 
   Uri _u(String path, [Map<String, String>? q]) => Uri.parse('$baseUrl/api$path').replace(queryParameters: q);
 
   /// URL with the token in the query string, for media players and image widgets.
-  String mediaUrl(String path) => '$baseUrl/api$path?token=${Uri.encodeQueryComponent(_token)}';
+  String mediaUrl(String path) =>
+      '$baseUrl/api$path?token=${Uri.encodeQueryComponent(_token)}&app=${Uri.encodeQueryComponent(appVersion)}';
 
   dynamic _decode(http.Response r) {
     final body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    if (r.statusCode == 426) unawaited(Compat.I.check()); // the server changed what it serves: show why
     if (r.statusCode >= 400) {
       final detail = body is Map ? body['detail'] : null;
       final msg = detail is Map ? detail['message'] : detail;
@@ -88,25 +100,46 @@ class Api {
     return body;
   }
 
-  Future<dynamic> get(String path, [Map<String, String>? q]) async =>
-      _decode(await _http.get(_u(path, q), headers: _headers));
-  Future<dynamic> post(String path, [Object? body]) async =>
-      _decode(await _http.post(_u(path), headers: _headers, body: jsonEncode(body ?? {})));
-  Future<dynamic> put(String path, Object body) async =>
-      _decode(await _http.put(_u(path), headers: _headers, body: jsonEncode(body)));
-  Future<dynamic> patch(String path, Object body) async =>
-      _decode(await _http.patch(_u(path), headers: _headers, body: jsonEncode(body)));
-  Future<dynamic> delete(String path) async => _decode(await _http.delete(_u(path), headers: _headers));
+  Future<dynamic> get(String path, [Map<String, String>? q]) async {
+    _guard('GET', path);
+    return _decode(await _http.get(_u(path, q), headers: _headers));
+  }
+
+  Future<dynamic> post(String path, [Object? body]) async {
+    _guard('POST', path);
+    return _decode(await _http.post(_u(path), headers: _headers, body: jsonEncode(body ?? {})));
+  }
+
+  Future<dynamic> put(String path, Object body) async {
+    _guard('PUT', path);
+    return _decode(await _http.put(_u(path), headers: _headers, body: jsonEncode(body)));
+  }
+
+  Future<dynamic> patch(String path, Object body) async {
+    _guard('PATCH', path);
+    return _decode(await _http.patch(_u(path), headers: _headers, body: jsonEncode(body)));
+  }
+
+  Future<dynamic> delete(String path) async {
+    _guard('DELETE', path);
+    return _decode(await _http.delete(_u(path), headers: _headers));
+  }
 
   Future<Map<String, dynamic>> health() async {
-    final r = await _http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 10));
-    return _decode(r) as Map<String, dynamic>;
+    final r = await _http
+        .get(Uri.parse('$baseUrl/health'), headers: {'X-Verlium-App': appVersion})
+        .timeout(const Duration(seconds: 10));
+    final h = _decode(r) as Map<String, dynamic>;
+    Compat.I.apply(h);
+    return h;
   }
 
   Future<dynamic> upload(String path, String filename, Uint8List bytes,
       {Map<String, String>? fields, String method = 'POST'}) async {
+    _guard(method, path);
     final req = http.MultipartRequest(method, _u(path))
       ..headers['Authorization'] = 'Bearer $_token'
+      ..headers['X-Verlium-App'] = appVersion
       ..fields.addAll(fields ?? {})
       ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
     final streamed = await _http.send(req);
@@ -115,8 +148,10 @@ class Api {
 
   /// Multipart POST where the file is optional (e.g. the planner's capture inbox: text, a file, or both).
   Future<dynamic> postForm(String path, Map<String, String> fields, {String? filename, Uint8List? bytes}) async {
+    _guard('POST', path);
     final req = http.MultipartRequest('POST', _u(path))
       ..headers['Authorization'] = 'Bearer $_token'
+      ..headers['X-Verlium-App'] = appVersion
       ..fields.addAll(fields);
     if (bytes != null) req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename ?? 'upload'));
     final streamed = await _http.send(req);
@@ -136,6 +171,7 @@ class Api {
     String? replaceFrom,
     bool aside = false,
   }) async* {
+    _guard('POST', '/notebooks/$notebookId/chat');
     final req = http.Request('POST', _u('/notebooks/$notebookId/chat'))
       ..headers.addAll(_headers)
       ..headers['Accept'] = 'text/event-stream'
