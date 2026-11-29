@@ -141,7 +141,7 @@ Planner (step 1) is built on both sides. It has not yet run against the real dat
 | `server/tests/test_planner.py` | Done: dates, proposals, ICS with RRULE and all-day events (27 server tests pass) |
 | `app/lib/state/planner_store.dart`, `screens/planner_screen.dart`, `widgets/planner_*.dart` | Done: Today / All tasks / Calendar tabs, course filter, editor, capture inbox with review, "Plan this", calendar links, home "Due soon" strip and Planner button. Phone layout: FABs and full-screen dialogs; desktop: header buttons and side-by-side calendar |
 | `app/test/planner_test.dart` | Done: renders at phone and desktop sizes (22 app tests pass) |
-| VPS | Scripts ready (`infra/setup-vps.sh`, `infra/deploy.sh`), not run yet. The user is still finding the right SSH key |
+| VPS | Deployed 2026-11-29: `https://140-245-117-48.sslip.io` (Caddy + Let's Encrypt), `/opt/verlium`, uploaded files in `/opt/verlium/server/data`, the free Autonomous DB `verlium` (Singapore) via the wallet. OCI security list opens TCP 80/443. The VM also runs the user's FRP server and game ports; leave those alone |
 | Server self-update | `GET/POST /api/system/update` + `infra/verlium-update.path`/`.service`: the app prompts, the VPS pulls from GitHub and restarts |
 | App builds | `.github/workflows/build-apps.yml` publishes APK + Windows installer as a release on each app change; `tests.yml` runs both test suites |
 | App updates | `app/lib/state/updates.dart`: checks the latest release; Windows installs silently, Android opens the APK |
@@ -177,7 +177,7 @@ inbox (step 3), and reminders (step 3).
 
 ## Next steps
 
-1. Deploy to the VPS (`docs/SETUP.md` §4) and try the planner end to end: capture from a real brief, a
+1. Try the planner end to end on the VPS: capture from a real brief, a
    syllabus PDF and a screenshot; add the Lexue calendar export link if the site offers it.
 2. Step 2, chat actions, then step 3 (tray, ntfy notifications, Android share into capture).
 3. Phase 2 follow-ups in `docs/CHAT_STYLE_PLAN.md` "Still to do": ask Verlium the three reference questions
