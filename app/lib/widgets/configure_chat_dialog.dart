@@ -6,8 +6,9 @@ import '../theme.dart';
 Future<void> showConfigureChat(BuildContext context, NotebookStore store) =>
     showDialog(context: context, builder: (_) => _ConfigureChatDialog(store: store));
 
-/// Configure Chat (UI-SPEC §3.4): goal Default / Learning Guide / Custom (10,000 chars). There is no length
-/// setting: answers are as long as the question needs.
+/// Configure Chat (UI-SPEC §3.4): Default or Custom instructions (10,000 chars). There are no modes and no length
+/// setting: the chat works out what is needed and answers as long as that takes. (Learning Guide was removed in
+/// 1.4.0; a notebook saved with it opens as Default, which is what the server does with it too.)
 class _ConfigureChatDialog extends StatefulWidget {
   final NotebookStore store;
   const _ConfigureChatDialog({required this.store});
@@ -18,12 +19,12 @@ class _ConfigureChatDialog extends StatefulWidget {
 
 class _ConfigureChatDialogState extends State<_ConfigureChatDialog> {
   late final cfg = widget.store.notebook!.chatConfig;
-  late String _goal = cfg['goal'] ?? 'default';
+  late String _goal = goals.containsKey(cfg['goal']) ? cfg['goal'] as String : 'default';
   late final _custom = TextEditingController(text: cfg['custom_prompt'] ?? '');
 
   static const goals = {
-    'default': ('Default', 'Works out what you need: worked solutions, explanations, quick answers or summaries.'),
-    'learning_guide': ('Learning Guide', 'Same full answers, plus a short practice question at the end to check your understanding.'),
+    'default': ('Default', 'Works out what you need: every exercise worked step by step, concepts taught from what '
+        'you already know, quick answers, or summaries.'),
     'custom': ('Custom', 'Write your own instructions for how the chat should behave.'),
   };
 

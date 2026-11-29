@@ -1,0 +1,22 @@
+[
+ {
+  "id": "physics_incline",
+  "kind": "solve (physics)",
+  "question": "A 4.0 kg box is pulled up a ramp inclined at 30° by a rope parallel to the ramp with a tension of 35 N. The coefficient of kinetic friction is 0.20. Find the acceleration of the box. I don't really get free body diagrams yet."
+ },
+ {
+  "id": "chem_limiting",
+  "kind": "solve (chemistry)",
+  "question": "10.0 g of aluminium reacts with 35.0 g of chlorine gas to make aluminium chloride. Which is the limiting reagent and what mass of AlCl3 forms? Please explain how you know which one is limiting, I always get confused."
+ },
+ {
+  "id": "lit_ozymandias",
+  "kind": "literature analysis",
+  "question": "How does Shelley present power in this poem? I need to write an analysis for class.\n\nI met a traveller from an antique land,\nWho said—\"Two vast and trunkless legs of stone\nStand in the desert. . . . Near them, on the sand,\nHalf sunk a shattered visage lies, whose frown,\nAnd wrinkled lip, and sneer of cold command,\nTell that its sculptor well those passions read\nWhich yet survive, stamped on these lifeless things,\nThe hand that mocked them, and the heart that fed;\nAnd on the pedestal, these words appear:\nMy name is Ozymandias, King of Kings;\nLook on my Works, ye Mighty, and despair!\nNothing beside remains. Round the decay\nOf that colossal Wreck, boundless and bare\nThe lone and level sands stretch far away.\""
+ },
+ {
+  "id": "essay_macbeth",
+  "kind": "essay planning",
+  "question": "Help me plan an essay: 'How does Shakespeare present ambition in Macbeth?' I have to write it next week and I don't know how to structure it."
+ }
+]

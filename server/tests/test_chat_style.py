@@ -9,18 +9,22 @@ from verlium import mathcheck, rag
 from verlium.style_check import lint_answer
 
 
-def test_prompt_routes_and_works_solutions():
+def test_prompt_teaches_rather_than_formats():
     p = rag.system_prompt({})
-    # a tutor that picks the answer shape itself, not a citing research assistant
-    assert p.startswith("You are Verlium, a warm, patient tutor")
+    # a thorough tutor (1.4.0): how to teach comes first, not a format spec or a citing research assistant
+    assert p.startswith("You are Verlium, a patient, thorough tutor")
     assert "research assistant" not in p and "Ground every factual statement" not in p
-    for needle in ("Solve:", "Explain:", "Quick:", "Overview:", "Match the subject", "## Question 1", "**Given:**",
-                   "### Step 1: Solve Ly = b", "ordinary equations", "**Answer:**", "never cite them", "\\boxed"):
+    for needle in ("How you teach", "Reading the request", "By subject", "say what you're aiming for",
+                   "Define every symbol", "never replaces the explanation", "keep doing that until they say otherwise", "A photo with no message", "Physics:", "Chemistry:",
+                   "Literature:", "Essays:", "## Question 3", "**Given:**", "**Answer:**", "**Check:**",
+                   "never cite them", "\\boxed"):
         assert needle in p, needle
-    # tables only for comparisons; no length setting left anywhere
-    assert "Summaries, comparisons and vocab go in a Markdown table" not in p
-    assert "There is no length limit" in p and not hasattr(rag, "LENGTHS")
-    assert rag.system_prompt({"length": "shorter"}) == p
+    # nothing asks for brevity in how to teach, and nothing caps length
+    teaching = rag.TEACHING + rag.FORMAT
+    for brief in ("Key idea", "one small example", "a few short paragraphs", "one or two plain sentences",
+                  "concise", "brief"):
+        assert brief not in teaching, brief
+    assert not hasattr(rag, "LENGTHS") and rag.system_prompt({"length": "shorter"}) == p
     # the prompt's examples aren't the LU material users ask about, so the model can't just copy them
     for lu in ("Lower triangular", "A = LU", "Forward substitution", "Back substitution\nSolve Ux"):
         assert lu not in p
@@ -35,9 +39,12 @@ def test_widget_kit_always_offered():
     assert "V.slider" not in off and "```matrix" not in off and "**Given:**" in off
 
 
-def test_learning_guide_never_withholds():
-    p = rag.system_prompt({"goal": "learning_guide"})
-    assert "Answer in full" in p and "rather than just giving answers" not in p
+def test_no_modes_only_custom_instructions():
+    p = rag.system_prompt({})
+    assert rag.system_prompt({"goal": "learning_guide"}) == p  # old notebooks keep working, without a mode
+    custom = rag.system_prompt({"goal": "custom", "custom_prompt": "Answer in Indonesian."})
+    assert custom.endswith("The user's instructions for this notebook:\nAnswer in Indonesian.")
+    assert rag.system_prompt({"goal": "default", "custom_prompt": "ignored"}) == p
 
 
 def test_question_comes_before_excerpts():
@@ -51,7 +58,7 @@ def test_question_comes_before_excerpts():
 
 
 def test_prompt_examples_follow_the_style():
-    assert lint_answer(rag.MATHS[rag.MATHS.index("## Question 3"):]) == []
+    assert lint_answer(rag.FORMAT[rag.FORMAT.index("## Question 3"):]) == []
 
 
 def test_lint_flags_bad_habits():

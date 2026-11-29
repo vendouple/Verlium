@@ -1,6 +1,76 @@
-# Answers that explain like ChatGPT: plan for 1.4.2
+# Answers that explain like ChatGPT
 
-Status: **plan, not implemented**. Nothing here ships until the plan is approved and step 1 (measuring) has run.
+Status (2026-11-29): **steps 1, 2, 3 and 5 done, in 1.4.0** (server, plus the Configure chat dialog). Step 4 (the
+widget kit out of the prompt) is deferred: measured, it doesn't affect the teaching (see below). The original
+plan follows the results.
+
+## Results
+
+22 cases, each answered twice with GPT 6.2 Sol (effort high) through Pollinations. 18 come from the user's own
+ChatGPT chats (LU factorisation, row reduction, a calculus course from tangent lines to optimisation, Chinese
+workbook pages, a linear algebra report), with ChatGPT's answer as the reference. 4 have no reference (physics,
+chemistry, literature, essay planning). The judge is `claude-sonnet-5.5`, from another model family: with
+GPT 6.2 Sol judging its own answers, it preferred them almost every time. Each pair is judged in both orders, and
+a win counts only when both orders agree. Visuals are shown to the judge as the text inside them.
+
+| | Before | After |
+| --- | --- | --- |
+| Wins against ChatGPT's answer (ours–ChatGPT) | 13–16 | **29–0** (7 split) |
+| Rubric items met (complete, explains why, defines terms, builds on prior, stands alone, right length) | 85 % | 98 % |
+| LU page 1–10 answers correct | 10/10 | 10/10 |
+| Words per sentence, LU page (ChatGPT 17.8) | 30 | 17 |
+| "Just give me what to write" follow-up, words (ChatGPT 221) | 218 | 296 |
+
+Per case, from `scripts/compare_runs.py`:
+
+| Case | Words: before → after (ChatGPT) | Visuals: before → after (ChatGPT) | Wins (ours–ChatGPT): before → after |
+| --- | --- | --- | --- |
+| LU page, "explain and do 1–10, revise" | 1230 → 1430 (1748) | 3 → 2 (9) | 0–0, 2 split → 2–0 |
+| LU page, "new concepts in detail" | 1160 → 1152 (1011) | 3 → 2 (7) | 2–0 → 2–0 |
+| LU follow-up: "why calculate m21 first?" | 92 → 208 (290) | 0 → 1 (1) | 0–1 → 2–0 |
+| Row reduction follow-up: "number 13" | 194 → 277 (175) | 0 → 1 (1) | 0–2 → 1–0 |
+| Calculus: "refresh my memory from high school" | 430 → 894 (1041) | 1 → 2 (8) | 0–2 → 1–0 |
+| Calculus: trig identities and velocity (68, 88) | 354 → 738 (880) | 1 → 2 (7) | 0–2 → 2–0 |
+| Calculus: extrema, l'Hôpital, MVT | 620 → 1212 (1598) | 1 → 3 (11) | 0–2 → 2–0 |
+| Calculus: optimisation (51, 52) | 384 → 694 (810) | 1 → 2 (4) | 0–2 → 1–0 |
+| Calculus: position from velocity (73, 74, 80) after "just what to write" | 218 → 296 (221) | 0 → 0 (0) | 2–0 → 2–0 |
+| Calculus: "just give me what to write" | 166 → 174 (110) | 0 → 0 (0) | 2–0 → 2–0 |
+| Calculus: method cheat sheet | 626 → 820 (1675) | 0 → 1 (2) | 1–0 → 2–0 |
+| Chinese workbook, photo only | 118 → 554 (118) | 0 → 1 (0) | 0–2 → 2–0 |
+| Chinese workbook, "translation and pinyin too" | 867 → 698 (413) | 0 → 0 (0) | 1–0 → 2–0 |
+| Chinese substitution, "what to do here" | 428 → 554 (198) | 0 → 0 (1) | 2–0 → 1–0 |
+| Chinese substitution, rest of question 3 | 177 → 112 (184) | 0 → 0 (0) | 0–2 → 1–0 |
+| Report topic | 226 → 554 (481) | 0 → 1 (2) | 1–1 → 2–0 |
+| Report: "what are some others" | 247 → 362 (383) | 0 → 0 (0) | 2–0 → 2–0 |
+
+Word counts are English prose words outside maths and visuals, so Chinese answers count only pinyin and English.
+
+What the measurements showed, besides the prompt:
+- **The API settings can't close the gap.** Pollinations accepts `verbosity` on Chat Completions but ignores it
+  (low and high gave the same ~180-word answer); through the Responses API it works but moves length only
+  ~20 % (259 → 367 tokens). Effort only changes hidden reasoning. The raw model writes ~180 words for "what is
+  a derivative?". The prompt has to carry the teaching.
+- **A photo with no message was sent as "What's in this image?"**, so Verlium described workbook pages instead
+  of doing them. It is now sent as "(The user sent this photo without a message.)".
+- **Removing every visual instruction doesn't lengthen the teaching** (LU 1446 vs 1419 words, Q13 251 vs 278);
+  the visuals just disappear. So the widget kit doesn't crowd out explanation, and step 4 is only about
+  prompt size.
+- Pollinations caches identical requests (`x-cache`), so the eval sends a random `seed` per call.
+
+Still short of ChatGPT:
+- **Visuals:** 2–3 per long answer against ChatGPT's 7–11 (it uses many small cards: a formula with a caption, a
+  rule table, a pattern of zeros). A light "card" block, cheaper than a widget, is the likely next step.
+- **Prompt size:** 13.7k characters (12.3k before). The teaching part is 6.5k; the widget reference is 6.6k. Step 4
+  (a widget spec in the answer, built by a second call) would bring it to ~7k.
+
+How to run it: `server/scripts/eval_answers.py` (cases in `server/evals/cases.json`, plus
+`server/evals/refs/cases.json` and the ChatGPT chats, which are git-ignored because they are the user's own),
+`server/scripts/compare_runs.py` for before/after, `server/scripts/decode_chatgpt_share.py` to turn a share
+link into a reference.
+
+---
+
+# The plan (as approved)
 
 ## The problem
 
@@ -141,7 +211,7 @@ Without this, step 3 turns into another hotfix.
 - **Run the baseline (1.4.0 prompt) first**, then each change on its own, so we learn which cause actually
   mattered.
 
-**Pass bar for 1.4.2:**
+**Pass bar:**
 - pairwise parity or better with ChatGPT on cases 1–7;
 - case 8 stays under ~150 words;
 - every Solve answer still has every question, Given, Steps and Check;
@@ -252,7 +322,7 @@ tuned on its own. **Measure first:** run step 2 with the kit trimmed vs split be
   has to carry the length; step 2 will show whether it does.
 - No `max_tokens` on chat (unchanged). Use `finish_reason` from step 1 to confirm nothing is cut off.
 
-## What ships in 1.4.2
+## What ships
 
 All of it is server-side. 1.4.0 apps keep working, because `compat.py` doesn't change.
 

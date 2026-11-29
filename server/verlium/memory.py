@@ -106,10 +106,12 @@ async def summarize_thread(thread_id: str) -> dict:
     existing = [m["content"] for m in await db.fetch_all(
         "SELECT content FROM memories WHERE deleted = 0 ORDER BY created_at DESC FETCH FIRST 100 ROWS ONLY")]
     data = await cfg.client().chat_json(cfg.model_id, (
-        "Summarise this chat between a user and a research assistant. Reply with JSON only:\n"
+        "Summarise this chat between a student and their tutor. Reply with JSON only:\n"
         '{"title": "3-6 word title", "summary": "2-3 sentences: what the user wanted and where it ended", '
-        '"memories": ["new durable facts about the USER (goals, background, preferred style, level of expertise). '
-        'Not facts about the documents. Max 3. Skip anything already known."]}\n\n'
+        '"memories": ["new durable facts about the USER (goals, courses, background, level). A preference about '
+        "answers (length, style, language) only when the user said it in their own words; never infer one from "
+        "how the answers happened to look. Not facts about the documents. Max 3. Skip anything already known."
+        '"]}\n\n'
         f"Already known about the user:\n{chr(10).join('- ' + e for e in existing) or '(nothing)'}\n\n"
         f"CHAT:\n{transcript}"), temperature=0.2)
     await db.execute("UPDATE chat_threads SET summary = :s, title = CASE WHEN title = 'New chat' THEN :t ELSE title END "

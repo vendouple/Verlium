@@ -2,6 +2,29 @@
 
 ## 1.4.0
 
+**Answers that teach** (server only; older apps get it too)
+- Verlium now explains the way ChatGPT does instead of writing a compressed version of the same lesson. Before
+  each step it says what it is aiming for, shows the calculation itself, defines every symbol, shows a new idea
+  on an example before naming it, recalls rules you may have forgotten before using them, and points out the
+  trick, the common mistake and the special case. Visuals add to the explanation instead of replacing it.
+- One chat, no modes. It works out what you need: every exercise on a page worked in full, a concept taught
+  from what you already know, a quick answer kept short, a summary when you ask for one. If you said earlier
+  in the chat how you want answers ("just give me what to write"), it keeps doing that.
+- Notes for each subject: maths, physics, chemistry, literature, essays and language worksheets.
+- A photo sent with no message is treated as "help me with this" (it used to be asked "What's in this image?",
+  so it described the page instead of doing it). A new photo that continues earlier work answers only the new
+  part.
+- *Learning Guide* is gone from Configure chat (the server ignores it, so older apps showing it get the same
+  answers); *Custom* instructions still apply.
+- The last line of an answer's steps says which model answered, at what effort, how many tokens it wrote
+  (and how many were thinking), and whether it was cut off.
+- If the provider rejects a request setting (tools, verbosity, effort, usage reporting), only that setting is
+  dropped, and only for that model. Before, rejecting tools also switched off verbosity and the default effort
+  until the server restarted.
+- Memories no longer record answer-style preferences you didn't state yourself.
+- Measured against your own ChatGPT chats with `server/scripts/eval_answers.py` (see
+  `docs/RESPONSE_QUALITY_PLAN.md`).
+
 **Ask about this**
 - Right-click anywhere on an answer, including maths, pictures and empty space, and choose **Ask about this
   answer** (the whole answer) or **Ask about an area** (draw the box). Nothing needs to be selected first.

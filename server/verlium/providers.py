@@ -211,7 +211,7 @@ class OpenAICompat:
     def _chat_body(model: str, messages: list[dict], params: dict[str, Any], stream: bool) -> dict[str, Any]:
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": stream}
         for k in ("temperature", "top_p", "max_tokens", "response_format", "reasoning_effort", "verbosity", "seed",
-                  "tools", "tool_choice"):
+                  "tools", "tool_choice", "stream_options"):
             if params.get(k) is not None:
                 body[k] = params[k]
         return body
@@ -243,10 +243,13 @@ class OpenAICompat:
                     raise
         return parse_json(r["content"])
 
-    async def chat_stream(self, model: str, messages: list[dict], **params: Any) -> AsyncIterator[tuple[str, str]]:
+    async def chat_stream(self, model: str, messages: list[dict], stats: dict | None = None,
+                          **params: Any) -> AsyncIterator[tuple[str, str]]:
         """Yields ("thinking" | "text", chunk). Reasoning arrives as `reasoning_content` (DeepSeek/vLLM),
         `reasoning` (OpenRouter-style gateways) or inline <think>…</think> tags (Qwen/DeepSeek R1 raw).
-        With `tools`, a final ("tool_calls", [{"id", "name", "arguments"}]) when the model called any."""
+        With `tools`, a final ("tool_calls", [{"id", "name", "arguments"}]) when the model called any.
+        `stats`, when given, is filled with the provider's `usage` (ask for it with stream_options) and the
+        `finish_reason`, so callers can see what an answer cost and whether it was cut off."""
         splitter = ThinkSplitter()
         calls: dict[int, dict[str, str]] = {}
         async with self._client() as c:
@@ -265,7 +268,11 @@ class OpenAICompat:
                         evt = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
+                    if stats is not None and evt.get("usage"):
+                        stats["usage"] = evt["usage"]
                     for ch in evt.get("choices") or []:
+                        if stats is not None and ch.get("finish_reason"):
+                            stats["finish_reason"] = ch["finish_reason"]
                         delta = ch.get("delta") or {}
                         reasoning = delta.get("reasoning_content") or delta.get("reasoning")
                         if isinstance(reasoning, str) and reasoning:

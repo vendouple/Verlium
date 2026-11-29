@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import time
 
 from fastapi import APIRouter, HTTPException, UploadFile
@@ -15,7 +17,37 @@ router = APIRouter(tags=["chat"])
 
 MSG_COLS = "id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, summary, created_at"
 THREAD_COLS = "id, notebook_id, title, summary, created_at, updated_at"
-NO_DEFAULTS: set[str] = set()  # chat models that rejected the default reasoning_effort/verbosity
+# Optional request parameters a chat model's provider rejected, per model id: they're left out from then on.
+REJECTED: dict[str, set[str]] = {}
+OPTIONAL = ("tools", "stream_options", "verbosity", "reasoning_effort")  # left out one at a time, in this order
+log = logging.getLogger("verlium.chat")
+
+
+def _drop(error: str, sent: dict) -> tuple[str, bool] | None:
+    """Which optional parameter to leave out after a rejected request: the one the error names, else the next one
+    in OPTIONAL order. (name, named_in_error), or None when there is nothing left to try."""
+    low = error.lower()
+    for k in OPTIONAL:
+        if k in sent and (k in low or (k == "stream_options" and "include_usage" in low)
+                          or (k == "tools" and ("tool" in low or "function" in low))):
+            return k, True
+    return next(((k, False) for k in OPTIONAL if k in sent), None)
+
+
+def answered_step(model: str, sent: dict, used: dict, finish: str | None, rejected: set[str]) -> dict:
+    """The last line of an answer's steps: which model answered, with which settings, how many tokens it wrote,
+    and whether it was cut off. Makes "why is this answer short?" answerable from the app."""
+    bits = [model.split("/")[-1]]
+    if "reasoning_effort" in sent:
+        bits.append(f"effort {sent['reasoning_effort']}")
+    if used.get("output"):
+        bits.append(f"{used['output']:,} tokens" + (f" ({used['reasoning']:,} thinking)" if used.get("reasoning") else ""))
+    if rejected:
+        bits.append("provider doesn't take: " + ", ".join(sorted(rejected)))
+    cut = finish == "length"
+    return {"type": "model", "label": "Answer cut off" if cut else "Answered",
+            "detail": " · ".join(bits) + (" · hit the output limit" if cut else "")}
+
 
 
 class HistoryItem(BaseModel):
@@ -147,8 +179,11 @@ async def ask(nid: str, body: AskIn):
     if not body.question.strip() and not body.attachment_ids:
         raise HTTPException(400, "Question is empty")
     atts = await attachments.load(nid, body.attachment_ids)
-    question = body.question.strip() or ("What's in this video?" if atts and atts[0]["kind"] == "video"
-                                         else "What's in this image?")
+    # A photo sent on its own usually means "help me with this", not "describe it": asking "What's in this image?"
+    # made the model describe a workbook page instead of doing it (1.4.0 answer evals).
+    question = body.question.strip() or ("(The user sent this video without a message.)"
+                                         if atts and atts[0]["kind"] == "video"
+                                         else "(The user sent this photo without a message.)")
     try:
         cfg = await require_role("chat")
     except ProviderError as e:
@@ -217,15 +252,13 @@ async def ask(nid: str, body: AskIn):
                           "a": [attachments.public(a) for a in atts] or None})
 
     # ChatGPT's Thinking answers run at about API "high" effort and a fairly verbose setting, and no output cap:
-    # long exercise sets need room. These are defaults only; a model or gateway that rejects them gets a plain retry.
-    effort = body.reasoning_effort or cfg.params.get("reasoning_effort")
-    defaults: dict[str, str] = {} if cfg.model_id in NO_DEFAULTS else {
-        **({} if effort else {"reasoning_effort": "high"}),
-        **({} if cfg.params.get("verbosity") else {"verbosity": "high"})}
-    verbosity = cfg.params.get("verbosity")
+    # long exercise sets need room. A gateway that rejects one of the optional parameters gets a retry without
+    # that one (see _drop), and it stays dropped for that model.
+    effort = body.reasoning_effort or cfg.params.get("reasoning_effort") or "high"
+    verbosity = cfg.params.get("verbosity") or "high"
+    rejected = REJECTED.setdefault(cfg.model_id, set())
 
     async def stream():
-        nonlocal defaults
         yield sse("start", {"user_message_id": user_id, "thread_id": thread_id, "incognito": body.incognito})
         for s in steps:
             yield sse("step", s)
@@ -243,19 +276,27 @@ async def ask(nid: str, body: AskIn):
             yield sse("error", {"message": (str(e) or type(e).__name__)[:500]})
             return
         # The model may call check_maths (mathcheck.TOOL) before answering: run the checks, give it the results
-        # and let it continue, up to MAX_TOOL_ROUNDS times. Models or gateways that reject tools get a plain retry.
+        # and let it continue, up to MAX_TOOL_ROUNDS times.
         use_tools = cfg.params.get("tools") is not False and cfg.model_id not in mathcheck.NO_TOOLS
         extra: list[dict] = []
-        rounds, retried_images, dropped_defaults = 0, False, False
+        rounds, retried_images = 0, False
+        tried: list[tuple[str, bool]] = []  # optional parameters left out after a rejection (name, named in the error)
+        used = {"output": 0, "reasoning": 0, "prompt": 0}
+        stats: dict = {}
+        sent: dict = {}
         while True:
             messages = rag.build_messages(cfg, nb["chat_config"], hist, question, chunks, personal,
                                           images=images, attachment_text=att_text) + extra
             round_start, calls = len(text_parts), None
+            left_out = rejected | {name for name, _ in tried}
+            sent = {k: v for k, v in {"reasoning_effort": effort, "verbosity": verbosity,
+                                      "stream_options": {"include_usage": True},
+                                      "tools": [mathcheck.TOOL] if use_tools else None}.items()
+                    if v is not None and k not in left_out}
+            stats = {}
             try:
                 async for kind, chunk in cfg.client().chat_stream(
-                        cfg.model_id, messages, **{
-                            "temperature": cfg.params.get("temperature"), "reasoning_effort": effort,
-                            "verbosity": verbosity, "tools": [mathcheck.TOOL] if use_tools else None, **defaults}):
+                        cfg.model_id, messages, stats=stats, temperature=cfg.params.get("temperature"), **sent):
                     if kind == "tool_calls":
                         calls = chunk
                     elif kind == "thinking":
@@ -265,14 +306,13 @@ async def ask(nid: str, body: AskIn):
                         text_parts.append(chunk)
                         yield sse("delta", {"text": chunk})
             except Exception as e:  # provider/network error mid-stream
-                if (defaults and not text_parts and not extra and isinstance(e, ProviderError)
-                        and e.status in (400, 404, 422)):
-                    defaults, dropped_defaults = {}, True  # maybe no effort/verbosity here: ask without them
-                    continue
-                if (use_tools and not text_parts and not extra and isinstance(e, ProviderError)
-                        and e.status in (400, 404, 422)):
-                    use_tools = False  # this model or gateway doesn't take tools
-                    mathcheck.NO_TOOLS.add(cfg.model_id)
+                rejected_request = (not text_parts and not extra and isinstance(e, ProviderError)
+                                    and e.status in (400, 404, 422))
+                about_images = images and re.search(r"image|vision|modal", str(e), re.I)
+                drop = _drop(str(e), sent) if rejected_request and not about_images else None
+                if drop:
+                    tried.append(drop)
+                    log.info("%s rejected a request (%s); retrying without %s", cfg.model_id, str(e)[:200], drop[0])
                     continue
                 # A text-only model rejecting the images: let the Vision model describe them, then ask again.
                 if not retried_images and images and not text_parts and isinstance(e, ProviderError) and e.status == 400:
@@ -288,6 +328,10 @@ async def ask(nid: str, body: AskIn):
                     continue
                 yield sse("error", {"message": (str(e) or type(e).__name__)[:500]})
                 return
+            u = stats.get("usage") or {}
+            used["output"] += u.get("completion_tokens") or 0
+            used["reasoning"] += (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+            used["prompt"] += u.get("prompt_tokens") or 0
             if not calls:
                 break
             if rounds >= mathcheck.MAX_TOOL_ROUNDS:
@@ -310,8 +354,18 @@ async def ask(nid: str, body: AskIn):
                 else:
                     result = f"Unknown tool {c['name']!r}."
                 extra.append({"role": "tool", "tool_call_id": c["id"], "content": result})
-        if dropped_defaults and not retried_images:  # the plain retry worked, so the defaults were the problem
-            NO_DEFAULTS.add(cfg.model_id)
+        # The request worked: remember what the provider wouldn't take (named in its error, or the last thing
+        # left out before it worked), so later answers don't pay for the failed attempts.
+        for i, (name, named) in enumerate(tried):
+            if named or i == len(tried) - 1:
+                rejected.add(name)
+                if name == "tools":
+                    mathcheck.NO_TOOLS.add(cfg.model_id)
+        steps.append(answered_step(cfg.model_id, sent, used, stats.get("finish_reason"), rejected))
+        yield sse("step", steps[-1])
+        log.info("answer %s: model=%s sent=%s used=%s finish=%s rejected=%s system_prompt_chars=%d history=%d",
+                 user_id, cfg.model_id, {k: v for k, v in sent.items() if k != "tools"} | {"tools": "tools" in sent},
+                 used, stats.get("finish_reason"), sorted(rejected), len(messages[0]["content"]), len(hist))
         text, cites = rag.finalize_citations("".join(text_parts).strip(), chunks)
         thinking = "".join(think_parts).strip() or None
         mid = db.new_id()
