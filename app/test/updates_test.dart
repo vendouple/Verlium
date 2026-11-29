@@ -16,7 +16,20 @@ void main() {
     expect(r.version, '1.2.0');
     expect(r.apkUrl, 'https://x/apk');
     expect(r.setupUrl, 'https://x/exe');
+    expect(r.label, '1.2.0'); // old-style title "(build 42)" falls back to the version
     expect(AppRelease.fromJson({'tag_name': 'something-else'}), isNull);
+  });
+
+  test('release label comes from the title', () {
+    AppRelease rel(String name) =>
+        AppRelease.fromJson({'tag_name': 'v1.2.0-build.57', 'name': name, 'html_url': 'x', 'assets': []})!;
+    expect(rel('Verlium 1.2.0').label, '1.2.0');
+    expect(rel('Verlium 1.2.0.build3').label, '1.2.0.build3');
+    expect(rel('Verlium 1.2.0.build3').build, 57);
+  });
+
+  test('local builds are labelled as such', () {
+    expect(appTitle, 'Verlium dev (local build)');
   });
 
   test('server update needs both new commits and server changes', () {

@@ -70,7 +70,7 @@ void main() {
       await tester.tap(find.text('server'));
       await tester.pumpAndSettle();
       expect(find.text('Server & updates'), findsOneWidget);
-      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Check for server updates'), findsOneWidget);
       expect(find.text('Changelog'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();

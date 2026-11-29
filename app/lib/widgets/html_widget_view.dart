@@ -12,6 +12,9 @@ String _css(Color c) {
 
 /// The page shell around a model-written widget: theme variables, base styles for inputs, and a
 /// bridge that reports the content height (so the card fits it) and forwards wheel scrolling.
+/// KaTeX for TeX in widgets. Loaded from the CDN: offline, the TeX just shows as typed.
+const _katexBase = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist';
+
 String widgetPage(String body, VTokens v, {required bool dark}) => '''<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -41,6 +44,9 @@ svg text{fill:var(--text)}
 svg,img,canvas{-webkit-user-drag:none;user-select:none}
 canvas,svg{max-width:100%}
 $widgetKitCss</style>
+<link rel="stylesheet" href="$_katexBase/katex.min.css">
+<script defer src="$_katexBase/katex.min.js"></script>
+<script defer src="$_katexBase/contrib/auto-render.min.js"></script>
 <script>$widgetKitJs</script></head>
 <body><div id="root">$body</div>
 <script>
@@ -59,6 +65,19 @@ $widgetKitCss</style>
   document.addEventListener('dragstart',function(e){e.preventDefault()},true);
   window.addEventListener('wheel',function(e){if(!e.defaultPrevented)post('wheel',e.deltaY)},{passive:true});
   window.addEventListener('error',function(e){post('jserror',String(e.message||e))});
+  // Maths: TeX in the usual delimiters renders with KaTeX, and renders again whenever the widget
+  // changes its text (a slider updating "f(-2) = …"), not just once on load.
+  var root=document.getElementById('root'),queued=false,obs=null;
+  function tex(){queued=false;if(!window.renderMathInElement)return;
+    obs&&obs.disconnect();
+    try{renderMathInElement(root,{throwOnError:false,strict:false,trust:true,
+      ignoredTags:['script','noscript','style','textarea','pre','code','option','svg'],
+      delimiters:[{left:'\$\$',right:'\$\$',display:true},{left:'\\[',right:'\\]',display:true},
+        {left:'\\(',right:'\\)',display:false},{left:'\$',right:'\$',display:false}]})}catch(e){}
+    obs&&obs.observe(root,{childList:true,subtree:true,characterData:true});report()}
+  function later(){if(!queued){queued=true;requestAnimationFrame(tex)}}
+  obs=new MutationObserver(later);
+  window.addEventListener('load',function(){tex();obs.observe(root,{childList:true,subtree:true,characterData:true})});
 })();
 </script></body></html>''';
 

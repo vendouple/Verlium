@@ -31,8 +31,9 @@ class RoleIn(BaseModel):
 @router.get("/providers")
 async def list_providers():
     rows = await db.fetch_all(
-        "SELECT id, name, base_url, adapter, api_key_enc, headers FROM providers WHERE deleted = 0 ORDER BY created_at")
-    return [{**{k: r[k] for k in ("id", "name", "base_url", "adapter", "headers")},
+        "SELECT id, name, base_url, adapter, api_key_enc, headers, updated_at FROM providers WHERE deleted = 0 "
+        "ORDER BY created_at")
+    return [{**{k: r[k] for k in ("id", "name", "base_url", "adapter", "headers", "updated_at")},
              "api_key_hint": mask(decrypt(r["api_key_enc"]))} for r in rows]
 
 
@@ -84,9 +85,11 @@ async def provider_models(pid: str, role: str | None = None):
 
 @router.get("/roles")
 async def list_roles():
-    rows = {r["role"]: r for r in await db.fetch_all("SELECT role, provider_id, model_id, params FROM model_roles")}
-    return [{"role": role, **({k: rows[role][k] for k in ("provider_id", "model_id", "params")} if role in rows
-                              else {"provider_id": None, "model_id": None, "params": {}})} for role in ROLES]
+    rows = {r["role"]: r for r in await db.fetch_all(
+        "SELECT role, provider_id, model_id, params, updated_at FROM model_roles")}
+    return [{"role": role, **({k: rows[role][k] for k in ("provider_id", "model_id", "params", "updated_at")}
+                              if role in rows else {"provider_id": None, "model_id": None, "params": {}})}
+            for role in ROLES]
 
 
 @router.put("/roles/{role}")

@@ -19,7 +19,7 @@ Future<void> showServerSettings(BuildContext context) =>
 Future<void> showChangelog(BuildContext context) =>
     showDialog(context: context, builder: (_) => const ChangelogDialog());
 
-/// Server address, connection status, app and server updates, and the changelog, in one place.
+/// Server address, connection status, server updates and the changelog. App updates live in the ⚙ menu.
 class ServerSettingsDialog extends StatefulWidget {
   const ServerSettingsDialog({super.key});
 
@@ -46,8 +46,8 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
       if (mounted) {
         setState(
           () => _status =
-              'Connected · server ${h['version'] ?? ''}'
-              '${commit != null && commit.length >= 7 ? ' (${commit.substring(0, 7)})' : ''}',
+              'Connected · Verlium server ${h['version'] ?? ''}'
+              '${commit != null && commit.length >= 7 ? ' · ${commit.substring(0, 7)}' : ''}',
         );
       }
     } catch (e) {
@@ -75,28 +75,26 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
       context,
       rootNavigator: true,
     ).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const HomeScreen()), (_) => false);
-    Updates.I.check(force: true);
+    Updates.I.checkServer();
   }
 
+  /// Server only. The app checks itself on startup and from Settings > Check for updates.
   Future<void> _check() async {
     setState(() {
       _checking = true;
       _checkResult = null;
     });
-    await Updates.I.check(force: true);
-    final u = Updates.I;
+    await Updates.I.checkServer();
+    final s = Updates.I.server;
     if (!mounted) return;
     setState(() {
       _checking = false;
-      _checkResult = [
-        u.appAvailable ? 'App ${u.app!.version} (build ${u.app!.build}) is available.' : 'The app is up to date.',
-        if (u.server == null)
-          "Couldn't check the server."
-        else
-          u.server!.available
-              ? 'Server: ${u.server!.behind} new change${u.server!.behind == 1 ? '' : 's'} on GitHub.'
-              : 'The server is up to date.',
-      ].join(' ');
+      _checkResult = s == null
+          ? "Couldn't check the server."
+          : s.available
+          ? '${s.behind} new server change${s.behind == 1 ? '' : 's'} on GitHub'
+                '${s.latestMessage != null ? ': "${s.latestMessage}"' : ''}.'
+          : 'The server is up to date. It also checks on its own every few hours.';
     });
   }
 
@@ -199,9 +197,9 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
                   const SizedBox(height: 16),
                   Divider(height: 1, color: v.hairline),
                   const SizedBox(height: 8),
-                  heading('Updates'),
+                  heading('Server updates'),
                   Text(
-                    'Verlium $appVersion${appBuild > 0 ? ' (build $appBuild)' : ' (local build)'}',
+                    'Server ${server?.version ?? ''}'.trim(),
                     style: vText(14, 20, color: v.textStrong),
                   ),
                   if (_checkResult != null) ...[
@@ -222,14 +220,8 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
                         icon: _checking
                             ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Check for updates'),
+                        label: const Text('Check for server updates'),
                       ),
-                      if (u.appAvailable)
-                        FilledButton.icon(
-                          onPressed: u.installing ? null : u.installApp,
-                          icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-                          label: Text(u.installing ? 'Installing…' : 'Install app update'),
-                        ),
                       if (server != null && server.available && server.updatable)
                         FilledButton.icon(
                           onPressed: u.serverUpdating ? null : u.updateServer,

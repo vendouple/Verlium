@@ -1,6 +1,6 @@
 [project]
 name = "verlium-server"
-version = "1.1.0"
+version = "1.2.0"
 description = "Verlium API server: notebooks, sources, RAG chat, Studio jobs on Oracle AI Database"
 requires-python = ">=3.11"
 dependencies = [

@@ -210,3 +210,10 @@ def test_scanned_pdf_pages_are_found_and_rendered():
     filled = extract.with_pages(ex, {1: "Gaussian elimination"})
     assert filled.text.endswith("Gaussian elimination")
     assert filled.pages[1] == (len(ex.page_texts[0]) + 2, 2)
+
+
+def test_server_version_label():
+    from verlium.routers.system import version_label
+    assert version_label("1.2.0", 0) == "1.2.0"
+    assert version_label("1.2.0", 1) == "1.2.0.build2"
+    assert version_label("1.2.0", 4) == "1.2.0.build5"

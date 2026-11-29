@@ -167,6 +167,7 @@ WIDGET_KIT = r"""Widget kit (global `V`; pass null as parent to append to the wi
 - V.stats(parent, [{id, label, color}]) → {set(id, number, unit, digits)}: result tiles; colour the key one to match its curve.
 - V.formula(parent) → {set(html) or set([{caption, html}, …])}: inset panel with the formula and current values substituted, live numbers in <b>. V.caption(parent) → {set(text)}: one line like "Rises 8.3 m · travels 33.1 m · airborne 2.6 s".
 - V.legend(parent, [{color, label, shape: "line" | "dot" | ""}]).
+- Maths anywhere in the widget (formula panels, captions, notes, labels set from JS) can be TeX in \( … \) or \[ … \]; it renders, and renders again every time you change the text, so write updates as TeX too. In JS strings double every backslash: f.set(`\(f(${x}) = \htmlClass{v-num}{${V.fmt(y, 4)}}\)`). \htmlClass{v-num}{…} highlights a live number inside TeX; outside TeX use <b>. Don't use TeX inside P.text or SVG.
 - V.play(P, {duration: () => seconds, onFrame: t => …}) → real-time animation that starts on its own, loops with a short hold at the end and puts Pause/Play on the plot; t runs 0→1; call .restart() when an input changes.
 - V.stepper(parent, [{title, text}, …], (i, step, el) => …) → Previous / Reset / Next with "Step i of n" and a progress bar.
 - V.quiz(parent, [{q, options: […], answer: index, explain}]) → multiple choice with "k/n answered" and reset.

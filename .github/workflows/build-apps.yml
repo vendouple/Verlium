@@ -31,15 +31,25 @@ jobs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
       tag: ${{ steps.v.outputs.tag }}
+      label: ${{ steps.v.outputs.label }}
     steps:
       - uses: actions/checkout@v5
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           name=$(grep -E '^version:' app/pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
           build=${{ github.run_number }}
+          # Shown version: "1.2.0" for the first release of a version, then "1.2.0.build2", "1.2.0.build3"...
+          # until pubspec's version is bumped. The tag keeps the run number, which only goes up, so the
+          # update check (and apps already installed) can still compare builds.
+          prior=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+            --jq "[.[] | select(.tagName | startswith(\"v$name-build.\"))] | length")
+          if [ "${prior:-0}" -eq 0 ]; then label="$name"; else label="$name.build$((prior + 1))"; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "tag=v$name-build.$build" >> "$GITHUB_OUTPUT"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
@@ -75,7 +85,8 @@ jobs:
           flutter build apk --release \
             --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.build }} \
             --dart-define=APP_BUILD=${{ needs.version.outputs.build }} \
-            --dart-define=APP_VERSION=${{ needs.version.outputs.name }}
+            --dart-define=APP_VERSION=${{ needs.version.outputs.name }} \
+            --dart-define=APP_LABEL=${{ needs.version.outputs.label }}
           mv build/app/outputs/flutter-apk/app-release.apk build/verlium-android.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -101,7 +112,8 @@ jobs:
           flutter build windows --release `
             --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.build }} `
             --dart-define=APP_BUILD=${{ needs.version.outputs.build }} `
-            --dart-define=APP_VERSION=${{ needs.version.outputs.name }}
+            --dart-define=APP_VERSION=${{ needs.version.outputs.name }} `
+            --dart-define=APP_LABEL=${{ needs.version.outputs.label }}
       - name: Installer
         working-directory: app/windows
         run: |
@@ -131,8 +143,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MSG: ${{ github.event.head_commit.message || 'manual build' }}
         run: |
-          notes="Build ${{ needs.version.outputs.build }} from ${GITHUB_SHA::7}: ${COMMIT_MSG%%$'\n'*}"
+          notes="Verlium ${{ needs.version.outputs.label }} from ${GITHUB_SHA::7}: ${COMMIT_MSG%%$'\n'*}"
           gh release create "${{ needs.version.outputs.tag }}" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Verlium ${{ needs.version.outputs.name }} (build ${{ needs.version.outputs.build }})" \
+            --title "Verlium ${{ needs.version.outputs.label }}" \
             --notes "$notes" --latest

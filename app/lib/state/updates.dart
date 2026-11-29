@@ -13,11 +13,23 @@ const _repo = 'vendouple/Verlium';
 const appBuild = int.fromEnvironment('APP_BUILD');
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
 
+/// What users see: "1.2.0" for the first release of a version, "1.2.0.build2" for later ones (set by CI).
+const appLabel = String.fromEnvironment('APP_LABEL', defaultValue: appVersion);
+
+/// "Verlium 1.2.0.build2", or "Verlium dev (local build)" for builds that didn't come from CI.
+String get appTitle => appBuild > 0 ? 'Verlium $appLabel' : 'Verlium $appLabel (local build)';
+
 class AppRelease {
   final int build;
   final String version, title, notes, pageUrl;
   final String? apkUrl, setupUrl;
   AppRelease(this.build, this.version, this.title, this.notes, this.pageUrl, this.apkUrl, this.setupUrl);
+
+  /// The release's shown version, from its title ("Verlium 1.2.0.build2" → "1.2.0.build2").
+  String get label {
+    final m = RegExp(r'^Verlium\s+(\S+)$').firstMatch(title.trim());
+    return m?.group(1) ?? version;
+  }
 
   /// Tags look like v1.0.0-build.42.
   static AppRelease? fromJson(Map<String, dynamic> j) {
@@ -36,7 +48,7 @@ class AppRelease {
 
 /// What the server reports about itself and GitHub's main branch.
 class ServerUpdate {
-  final String? current, latest, latestMessage;
+  final String? current, latest, latestMessage, version;
   final int behind;
   final bool serverChanged, updatable;
   final String? note;
@@ -44,6 +56,7 @@ class ServerUpdate {
       : current = j['current'],
         latest = j['latest'],
         latestMessage = j['latest_message'],
+        version = j['version'],
         behind = (j['behind'] as num?)?.toInt() ?? 0,
         serverChanged = j['server_changed'] == true,
         updatable = j['updatable'] == true,
@@ -53,6 +66,8 @@ class ServerUpdate {
 }
 
 /// Checks GitHub releases for a newer app build and the server for a newer commit, and installs updates.
+/// The two are separate: the app checks itself on startup (and from Settings > Check for updates); the
+/// server checks GitHub on its own, and the Server dialog's button checks only the server.
 class Updates extends ChangeNotifier {
   Updates._();
   static final Updates I = Updates._();
@@ -65,21 +80,26 @@ class Updates extends ChangeNotifier {
 
   bool get appAvailable => app != null && app!.build > appBuild && appBuild > 0;
 
+  /// Startup check: the app's release and the server's own (already auto-checked) update status.
   Future<void> check({bool force = false}) async {
     if (!force && _checked != null && DateTime.now().difference(_checked!) < const Duration(hours: 6)) return;
     _checked = DateTime.now();
-    await Future.wait([_checkApp(), checkServer()]);
+    await Future.wait([checkApp(), checkServer()]);
   }
 
-  Future<void> _checkApp() async {
-    if (kIsWeb || !(Platform.isAndroid || Platform.isWindows)) return;
+  /// App only. Returns false when GitHub couldn't be reached.
+  Future<bool> checkApp() async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isWindows)) return true;
     try {
       final r = await http.get(Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
           headers: {'Accept': 'application/vnd.github+json'}).timeout(const Duration(seconds: 15));
-      if (r.statusCode != 200) return;
+      if (r.statusCode != 200) return false;
       app = AppRelease.fromJson(jsonDecode(r.body) as Map<String, dynamic>);
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> checkServer() async {

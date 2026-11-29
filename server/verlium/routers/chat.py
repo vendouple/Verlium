@@ -185,7 +185,7 @@ async def ask(nid: str, body: AskIn):
                 names = ", ".join(a.get("name") or a.get("kind") for a in h["attachments"])
                 h["content"] = f"[Attached: {names}]\n{h['content'] or ''}"
 
-    personal, n_mem, recap = ("", 0, False) if body.incognito else await memory.context_block(nid, thread_id)
+    personal, n_mem, recap = ("", 0, False) if body.incognito else await memory.context_block(nid, thread_id, question)
     hist_chars = sum(len(h["content"] or "") for h in hist) + len(personal)
     t0 = time.perf_counter()
     chunks = await rag.retrieve(nid, question, sids, rag.budgets(cfg, hist_chars))

@@ -354,3 +354,10 @@ ALTER TABLE notebooks ADD (icon_image BLOB)
 /
 ALTER TABLE notebooks ADD (icon_rev NUMBER DEFAULT 0)
 /
+
+-- Memory search: each memory gets an embedding so the prompt carries the memories that match the question
+-- instead of only the newest ones. Older rows are embedded lazily (memory.embed_missing).
+ALTER TABLE memories ADD (embedding VECTOR(*, FLOAT32))
+/
+ALTER TABLE memories ADD (embed_model VARCHAR2(300))
+/

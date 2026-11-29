@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../state/activity_store.dart';
+import '../state/notices.dart';
 import '../theme.dart';
+import 'notice_host.dart';
 
 const _mono = TextStyle(fontFamily: 'Consolas', fontFamilyFallback: ['Cascadia Mono', 'Roboto Mono', 'monospace']);
 
@@ -27,11 +29,16 @@ IconData _kindIcon(String? kind) => switch (kind) {
 String _hms(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
-/// Wraps the whole app: a slim activity rail on the left edge (desktop) or a floating pill (phone),
-/// a slide-out debug panel with jobs + live log, and toast notifications for finished/failed work.
+/// Wraps the whole app: a slim activity rail on the left edge (desktop) or an [ActivityButton] in each
+/// screen's top bar (phone), a slide-out debug panel with jobs + live log, and the app's notices.
 class ActivityShell extends StatefulWidget {
   final Widget child;
   const ActivityShell({super.key, required this.child});
+
+  static _ActivityShellState? _current;
+
+  /// Opens or closes the activity panel (the phone top-bar button uses this).
+  static void toggle() => _current?._setOpen(!(_current?._open ?? true));
 
   @override
   State<ActivityShell> createState() => _ActivityShellState();
@@ -39,13 +46,13 @@ class ActivityShell extends StatefulWidget {
 
 class _ActivityShellState extends State<ActivityShell> {
   final store = ActivityStore.I;
-  final _toasts = <ActivityEvent>[];
   StreamSubscription<ActivityEvent>? _sub;
   bool _open = false;
 
   @override
   void initState() {
     super.initState();
+    ActivityShell._current = this;
     store.start();
     _sub = store.toasts.stream.listen(_toast);
     SharedPreferences.getInstance().then((p) {
@@ -55,6 +62,7 @@ class _ActivityShellState extends State<ActivityShell> {
 
   @override
   void dispose() {
+    if (ActivityShell._current == this) ActivityShell._current = null;
     _sub?.cancel();
     super.dispose();
   }
@@ -65,15 +73,10 @@ class _ActivityShellState extends State<ActivityShell> {
     SharedPreferences.getInstance().then((p) => p.setBool('activity_open', v));
   }
 
+  // Finished/failed work goes through the same notices as everything else; tapping one opens the log.
   void _toast(ActivityEvent e) {
     if (!mounted) return;
-    setState(() {
-      _toasts.add(e);
-      if (_toasts.length > 3) _toasts.removeAt(0);
-    });
-    Future.delayed(Duration(seconds: e.level == 'error' ? 8 : 5), () {
-      if (mounted) setState(() => _toasts.remove(e));
-    });
+    Notices.I.show(e.message, level: e.level == 'debug' ? 'info' : e.level, onTap: () => _setOpen(true));
   }
 
   @override
@@ -99,27 +102,7 @@ class _ActivityShellState extends State<ActivityShell> {
                 width: panelW,
                 child: _Panel(store: store, onClose: () => _setOpen(false)),
               ),
-              if (!wide && !_open && (store.activeCount > 0 || store.unseenErrors > 0))
-                Positioned(left: 12, bottom: 12, child: _Pill(store: store, onTap: () => _setOpen(true))),
-              Positioned(
-                left: _open && wide ? panelW + 12 : 12,
-                bottom: !wide && !_open && store.activeCount > 0 ? 64 : 12,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final t in _toasts)
-                      _Toast(
-                        key: ObjectKey(t),
-                        event: t,
-                        onTap: () {
-                          setState(() => _toasts.remove(t));
-                          _setOpen(true);
-                        },
-                      ),
-                  ],
-                ),
-              ),
+              NoticeHost(desktopLeft: _open && wide ? panelW + 12 : 12),
             ]),
           ),
         ]),
@@ -227,34 +210,39 @@ class _Badge extends StatelessWidget {
       );
 }
 
-class _Pill extends StatelessWidget {
-  final ActivityStore store;
-  final VoidCallback onTap;
-  const _Pill({required this.store, required this.onTap});
+/// Phone top-bar button for the activity panel: a spinner ring while jobs run, a count or "!" badge.
+/// Replaces the old floating "N working…" pill, which sat on top of the composer.
+class ActivityButton extends StatelessWidget {
+  const ActivityButton({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final v = context.v;
-    final err = store.unseenErrors > 0;
-    return Material(
-      color: v.panel,
-      elevation: 6,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (store.busy)
-              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: v.primary))
-            else
-              Icon(err ? Icons.error_outline : Icons.terminal_rounded, size: 18, color: err ? v.error : v.iconMuted),
-            const SizedBox(width: 8),
-            Text(err ? 'Something failed' : '${store.activeCount} working…', style: vText(13, 18, color: v.textStrong)),
-          ]),
-        ),
-      ),
+    final store = ActivityStore.I;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final v = context.v;
+        final err = store.unseenErrors > 0;
+        if (!err && store.activeCount == 0) return const SizedBox.shrink();
+        return IconButton(
+          tooltip: 'Activity',
+          onPressed: ActivityShell.toggle,
+          icon: SizedBox(
+            width: 28,
+            height: 28,
+            child: Stack(alignment: Alignment.center, children: [
+              if (store.busy)
+                SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2, color: v.primary)),
+              Icon(err ? Icons.error_outline : Icons.bolt_rounded, size: 18, color: err ? v.error : v.iconMuted),
+              Positioned(
+                right: -2,
+                top: -2,
+                child: _Badge(text: err ? '!' : '${store.activeCount}', color: err ? v.error : v.primary),
+              ),
+            ]),
+          ),
+        );
+      },
     );
   }
 }
@@ -485,74 +473,6 @@ class _LogLine extends StatelessWidget {
           TextSpan(text: event.message, style: TextStyle(color: event.level == 'debug' ? v.textMuted : v.text)),
         ]),
         style: _mono.copyWith(fontSize: 12, height: 1.45),
-      ),
-    );
-  }
-}
-
-// ---- toast ----------------------------------------------------------------------------------------
-
-class _Toast extends StatefulWidget {
-  final ActivityEvent event;
-  final VoidCallback onTap;
-  const _Toast({super.key, required this.event, required this.onTap});
-
-  @override
-  State<_Toast> createState() => _ToastState();
-}
-
-class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
-  late final _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 260))..forward();
-
-  @override
-  void dispose() {
-    _a.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final v = context.v;
-    final e = widget.event;
-    final c = _levelColor(context, e.level);
-    final icon = switch (e.level) {
-      'success' => Icons.check_circle_rounded,
-      'error' => Icons.error_rounded,
-      _ => Icons.warning_amber_rounded,
-    };
-    final anim = CurvedAnimation(parent: _a, curve: Curves.easeOutBack);
-    return SlideTransition(
-      position: Tween(begin: const Offset(-1.2, 0), end: Offset.zero).animate(anim),
-      child: FadeTransition(
-        opacity: _a,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Material(
-            color: v.panel,
-            elevation: 8,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 360),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border(left: BorderSide(color: c, width: 3)),
-                ),
-                padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-                child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Icon(icon, size: 18, color: c),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(e.message,
-                        maxLines: 3, overflow: TextOverflow.ellipsis, style: vText(13, 18, color: v.textStrong)),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

@@ -41,6 +41,16 @@ class _ModelsScreenState extends State<ModelsScreen> {
     _load();
   }
 
+  /// Newest change to any provider or role: what "Last saved" shows.
+  DateTime? get _lastSaved {
+    DateTime? best;
+    for (final m in [..._providers, ..._roles.values]) {
+      final t = DateTime.tryParse(m['updated_at']?.toString() ?? '');
+      if (t != null && (best == null || t.isAfter(best))) best = t;
+    }
+    return best;
+  }
+
   Future<void> _load() async {
     try {
       final r = await Future.wait([Api.I.get('/settings/providers'), Api.I.get('/settings/roles')]);
@@ -64,7 +74,12 @@ class _ModelsScreenState extends State<ModelsScreen> {
   Widget build(BuildContext context) {
     final v = context.v;
     return Scaffold(
-      appBar: AppBar(title: const Text('Models & providers'), backgroundColor: v.bg, surfaceTintColor: Colors.transparent),
+      appBar: AppBar(
+        title: const Text('Models & providers'),
+        backgroundColor: v.bg,
+        surfaceTintColor: Colors.transparent,
+        actions: [if (!_loading) _SyncStatus(synced: _error == null, lastSaved: _lastSaved), const SizedBox(width: 16)],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -75,22 +90,6 @@ class _ModelsScreenState extends State<ModelsScreen> {
                     constraints: const BoxConstraints(maxWidth: 820),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       if (_error != null) ErrorBox(message: _error!, onRetry: _load),
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(color: v.tonal, borderRadius: BorderRadius.circular(12)),
-                        child: Row(children: [
-                          Icon(Icons.cloud_done_outlined, size: 20, color: v.primary),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                                'Saved in your Verlium database on ${Uri.tryParse(Api.I.baseUrl)?.host ?? 'the server'}. '
-                                'Every device connected to this server uses these keys and models; nothing to set '
-                                'up again.',
-                                style: vText(13, 18, color: v.textStrong)),
-                          ),
-                        ]),
-                      ),
                       Row(children: [
                         Text('Providers', style: vText(22, 28, color: v.textTitle)),
                         const Spacer(),
@@ -99,9 +98,6 @@ class _ModelsScreenState extends State<ModelsScreen> {
                             icon: const Icon(Icons.add),
                             label: const Text('Add provider')),
                       ]),
-                      const SizedBox(height: 4),
-                      Text('Any OpenAI-compatible base URL. Keys are encrypted on your Verlium server and never stored on this device.',
-                          style: vText(14, 20, color: v.textMuted)),
                       const SizedBox(height: 12),
                       if (_providers.isEmpty)
                         _Hint(
@@ -151,6 +147,30 @@ class _ModelsScreenState extends State<ModelsScreen> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// "☁ Last saved 5m ago": keys and models live on the server, so this is all the sync UI needs.
+class _SyncStatus extends StatelessWidget {
+  final bool synced;
+  final DateTime? lastSaved;
+  const _SyncStatus({required this.synced, required this.lastSaved});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    final host = Uri.tryParse(Api.I.baseUrl)?.host ?? 'the server';
+    return Tooltip(
+      message: synced ? 'Saved on $host. Every device connected to it uses these.' : "Can't reach $host",
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(synced ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+            size: 20, color: synced ? v.primary : v.error),
+        if (synced && lastSaved != null) ...[
+          const SizedBox(width: 6),
+          Text('Last saved ${relTime(lastSaved!.toLocal())}', style: vText(13, 18, color: v.textMuted)),
+        ],
+      ]),
     );
   }
 }

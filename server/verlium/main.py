@@ -22,7 +22,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 async def lifespan(app: FastAPI):
     await db.open_pool()
     tasks = [asyncio.create_task(worker.run_forever(get_settings().worker_concurrency)),
-             asyncio.create_task(planner.feed_loop())]
+             asyncio.create_task(planner.feed_loop()),
+             asyncio.create_task(system.auto_check_loop())]
     yield
     for task in tasks:
         task.cancel()
@@ -34,7 +35,8 @@ async def lifespan(app: FastAPI):
 
 COMMIT = system.current_commit()  # the code this process is running; the app watches it change after an update
 
-app = FastAPI(title="Verlium", version="1.1.0", lifespan=lifespan)
+# The server's own version (server/pyproject.toml + server builds since), separate from the app's.
+app = FastAPI(title="Verlium", version=system.VERSION, lifespan=lifespan)
 
 for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,
           planner_router.router, system.router):

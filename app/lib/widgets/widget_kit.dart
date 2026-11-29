@@ -27,7 +27,8 @@ input[type=range].v-range:focus-visible{box-shadow:0 0 0 2px var(--primary)}
 .v-panel{background:var(--inset);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px;text-align:center}
 .v-panel .v-cap{color:var(--muted);font-size:13px}
 .v-formula{color:var(--strong);font:17px/1.6 "Cambria Math","STIX Two Math","Times New Roman",serif;overflow-x:auto;white-space:nowrap}
-.v-formula b{font-weight:700;color:var(--blue)}
+.v-formula b,.v-formula .v-num{font-weight:700;color:var(--blue)}
+.v-formula .katex{font-size:1.05em}
 .v-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;color:var(--muted);font-size:13px}
 .v-legend span{display:inline-flex;align-items:center;gap:6px}
 .v-legend i{display:inline-block;width:11px;height:11px;border-radius:3px}

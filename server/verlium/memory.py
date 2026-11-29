@@ -5,6 +5,7 @@ so answering never waits on them. Incognito chats are never stored or summarised
 """
 from __future__ import annotations
 
+import array
 import logging
 from typing import Any
 
@@ -12,7 +13,11 @@ from . import db
 from .providers import get_role
 
 log = logging.getLogger("verlium.memory")
-MAX_MEMORIES_IN_PROMPT = 40
+MAX_MEMORIES_IN_PROMPT = 40  # without embeddings: the most recent ones
+ALL_MEMORIES_UNDER = 16  # this few: send them all, no search needed
+RELEVANT_MEMORIES = 12  # with embeddings: the closest ones to the question...
+RECENT_MEMORIES = 4  # ...plus the newest few, which often matter whatever the topic
+BACKFILL_BATCH = 64
 
 
 async def get_setting(key: str, default: Any = None) -> Any:
@@ -31,13 +36,48 @@ async def personalisation_enabled() -> bool:
     return bool(await get_setting("personalise", True))
 
 
-async def context_block(notebook_id: str, thread_id: str | None) -> tuple[str, int, bool]:
+async def embed_missing(cfg) -> int:
+    """Embeds memories saved before embeddings existed, or with another model. A batch per call, so a big
+    backlog spreads over a few chats instead of stalling one."""
+    rows = await db.fetch_all(
+        "SELECT id, content FROM memories WHERE deleted = 0 AND (embedding IS NULL OR NVL(embed_model, '-') <> :em) "
+        "FETCH FIRST :n ROWS ONLY", {"em": cfg.model_id, "n": BACKFILL_BATCH})
+    if not rows:
+        return 0
+    vecs = await cfg.client().embed(cfg.model_id, [r["content"] for r in rows], cfg.params.get("dimensions"))
+    await db.execute_many("UPDATE memories SET embedding = :v, embed_model = :em WHERE id = :id",
+                          [{"id": r["id"], "v": array.array("f", v), "em": cfg.model_id} for r, v in zip(rows, vecs)])
+    return len(rows)
+
+
+async def pick_memories(query: str | None) -> list[str]:
+    """The memories worth putting in the prompt. Few: all of them. Many: the ones closest in meaning to the
+    question (vector search) plus the newest few. No embeddings model: the most recent ones."""
+    count = (await db.fetch_one("SELECT COUNT(*) n FROM memories WHERE deleted = 0"))["n"]
+    recent_sql = "SELECT content FROM memories WHERE deleted = 0 ORDER BY created_at DESC FETCH FIRST :n ROWS ONLY"
+    if count <= ALL_MEMORIES_UNDER or not (query or "").strip():
+        return [r["content"] for r in await db.fetch_all(recent_sql, {"n": MAX_MEMORIES_IN_PROMPT})]
+    emb = await get_role("embeddings")
+    if emb:
+        try:
+            await embed_missing(emb)
+            qv = (await emb.client().embed(emb.model_id, [query[:2000]], emb.params.get("dimensions")))[0]
+            close = await db.fetch_all(
+                "SELECT content FROM memories WHERE deleted = 0 AND embed_model = :em AND embedding IS NOT NULL "
+                "ORDER BY VECTOR_DISTANCE(embedding, :qv, COSINE) FETCH FIRST :n ROWS ONLY",
+                {"em": emb.model_id, "qv": array.array("f", qv), "n": RELEVANT_MEMORIES})
+            newest = await db.fetch_all(recent_sql, {"n": RECENT_MEMORIES})
+            return list(dict.fromkeys([r["content"] for r in close] + [r["content"] for r in newest]))
+        except Exception as e:  # embeddings down: recency still personalises
+            log.warning("memory search failed, using recent memories: %s", e)
+    return [r["content"] for r in await db.fetch_all(recent_sql, {"n": MAX_MEMORIES_IN_PROMPT})]
+
+
+async def context_block(notebook_id: str, thread_id: str | None, query: str | None = None) -> tuple[str, int, bool]:
     """Text appended to the system prompt; returns (text, memory_count, used_recap)."""
     if not await personalisation_enabled():
         return "", 0, False
-    mems = await db.fetch_all(
-        "SELECT content FROM memories WHERE deleted = 0 ORDER BY created_at DESC FETCH FIRST :n ROWS ONLY",
-        {"n": MAX_MEMORIES_IN_PROMPT})
+    mems = await pick_memories(query)
     recap = await db.fetch_one(
         "SELECT title, summary FROM chat_threads WHERE notebook_id = :nb AND deleted = 0 AND summary IS NOT NULL "
         "AND id <> NVL(:tid, '-') ORDER BY updated_at DESC FETCH FIRST 1 ROWS ONLY",
@@ -45,7 +85,7 @@ async def context_block(notebook_id: str, thread_id: str | None) -> tuple[str, i
     parts = []
     if mems:
         parts.append("What you know about this user from earlier chats (use it to tailor tone, depth and "
-                     "examples; never mention it unless asked):\n" + "\n".join(f"- {m['content']}" for m in mems))
+                     "examples; never mention it unless asked):\n" + "\n".join(f"- {m}" for m in mems))
     if recap:
         parts.append(f"Recap of the user's previous chat in this notebook (\"{recap['title']}\"): {recap['summary']}")
     return "\n\n".join(parts), len(mems), bool(recap)
@@ -74,10 +114,16 @@ async def summarize_thread(thread_id: str) -> dict:
     await db.execute("UPDATE chat_threads SET summary = :s, title = CASE WHEN title = 'New chat' THEN :t ELSE title END "
                      "WHERE id = :id", {"id": thread_id, "s": data.get("summary"), "t": (data.get("title") or th["title"])[:500]})
     added = 0
+    emb = await get_role("embeddings")
     if await personalisation_enabled():
         for fact in (data.get("memories") or [])[:3]:
             if isinstance(fact, str) and fact.strip() and fact.strip() not in existing:
                 await db.execute("INSERT INTO memories (id, content, source_thread_id) VALUES (:id, :c, :t)",
                                  {"id": db.new_id(), "c": fact.strip()[:1000], "t": thread_id})
                 added += 1
+        if added and emb:
+            try:
+                await embed_missing(emb)
+            except Exception as e:  # picked up again on the next chat
+                log.warning("embedding new memories failed: %s", e)
     return {"summary": bool(data.get("summary")), "memories_added": added}

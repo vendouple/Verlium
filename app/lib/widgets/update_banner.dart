@@ -31,8 +31,8 @@ class _UpdateBannersState extends State<UpdateBanners> {
             if (u.appAvailable && !_hideApp)
               _Card(
                 icon: Icons.system_update_alt_rounded,
-                title: 'Verlium ${u.app!.version} (build ${u.app!.build}) is available',
-                body: 'You have build $appBuild.${u.installing ? ' Downloading and installing…' : ''}',
+                title: 'Verlium ${u.app!.label} is available',
+                body: 'You have $appLabel.${u.installing ? ' Downloading and installing…' : ''}',
                 busy: u.installing,
                 action: Theme.of(context).platform == TargetPlatform.android ? 'Download' : 'Update and restart',
                 onAction: u.installApp,
@@ -57,7 +57,7 @@ class _UpdateBannersState extends State<UpdateBanners> {
                           'are interrupted for about a minute.',
                       action: 'Update')) {
                     await u.updateServer();
-                    if (context.mounted) toast(context, u.error ?? 'Server updated');
+                    if (context.mounted) toast(context, u.error ?? 'Server updated', level: u.error == null ? 'success' : 'error');
                   }
                 },
                 onDismiss: () => setState(() => _hideServer = true),

@@ -1,18 +1,55 @@
 import 'package:flutter/material.dart';
 
+import '../state/notices.dart';
 import '../theme.dart';
 
 class MenuRow extends StatelessWidget {
   final IconData icon;
   final String label;
-  const MenuRow(this.icon, this.label, {super.key});
+  final String? trailing;
+  const MenuRow(this.icon, this.label, {super.key, this.trailing});
 
   @override
   Widget build(BuildContext context) => Row(children: [
         Icon(icon, size: 20, color: context.v.iconMuted),
         const SizedBox(width: 12),
-        Text(label, style: vText(14, 20)),
+        Expanded(child: Text(label, style: vText(14, 20))),
+        if (trailing != null) ...[
+          const SizedBox(width: 12),
+          Text(trailing!, style: vText(12, 16, color: context.v.textMuted)),
+        ],
       ]);
+}
+
+/// The phone-style drawer used for menus and pickers: slides up from the bottom, with a drag handle,
+/// rounded top corners and room for the home indicator. [title] is optional.
+Future<T?> showVSheet<T>(BuildContext context, {required WidgetBuilder builder, String? title}) {
+  final v = context.v;
+  return showModalBottomSheet<T>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: v.panel,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    constraints: const BoxConstraints(maxWidth: 640),
+    builder: (c) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom + 8),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (title != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text(title, style: vText(18, 24, weight: FontWeight.w600, color: v.textTitle)),
+              ),
+            builder(c),
+          ]),
+        ),
+      ),
+    ),
+  );
 }
 
 class ErrorBox extends StatelessWidget {
@@ -72,8 +109,9 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
   return r ?? false;
 }
 
-void toast(BuildContext context, String msg) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+/// Short message to the user. Goes through [Notices] so every notification in the app looks the same.
+void toast(BuildContext context, String msg, {String level = 'info', String? actionLabel, VoidCallback? onAction}) =>
+    Notices.I.show(msg, level: level, actionLabel: actionLabel, onAction: onAction);
 
 /// Rounded side panel surface (UI-SPEC §2.2: bg panel, radius 32, padding 8).
 class PanelCard extends StatelessWidget {
