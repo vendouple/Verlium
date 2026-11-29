@@ -6,7 +6,7 @@ import 'updates.dart';
 /// Which server versions this app works with (added in 1.3.1): ranges checked in order, the first that contains
 /// the server's version decides. "full": everything works; "readOnly": the app only reads; no match: the app
 /// refuses to use the server. `to: null` means no upper limit; both ends are inclusive and compare the first three
-/// numbers. Put a narrow rule (one bad server build) above a broad one.
+/// numbers. Put a narrow rule (one bad server version) above a broad one.
 /// The server keeps the other direction (which apps it serves) in server/verlium/compat.py and reports it in
 /// /health; the worse of the two wins.
 const supportedServers = <VersionRange>[
@@ -47,7 +47,7 @@ String describeRanges(List<VersionRange> rules, [CompatLevel? level]) {
   return s.isEmpty ? 'none' : s;
 }
 
-/// "1.3.1", "1.3.1.build4" → [1, 3, 1]; null for "dev" or anything else (treated as the newest).
+/// "1.3.1" → [1, 3, 1] (a pre-1.4 suffix like ".build4" is ignored); null for "dev" or anything else (treated as the newest).
 List<int>? parseVersion(String? v) {
   final m = RegExp(r'^\s*v?(\d+)\.(\d+)\.(\d+)').firstMatch(v ?? '');
   return m == null ? null : [int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!)];
@@ -88,12 +88,12 @@ CompatResult evaluateCompat(Map<String, dynamic> health,
       case CompatLevel.incompatible:
         return CompatResult(CompatLevel.incompatible,
             title: 'Update Verlium to connect',
-            message: 'The server ($server) works with app ${describeRanges(apps)}; you have $appLabel.',
+            message: 'The server ($server) works with app ${describeRanges(apps)}; you have $appVersion.',
             updateApp: true);
       case CompatLevel.readOnly:
         return CompatResult(CompatLevel.readOnly,
             title: 'Read-only until you update the app',
-            message: 'The server ($server) only lets app $appLabel read. Full support: '
+            message: 'The server ($server) only lets app $appVersion read. Full support: '
                 '${describeRanges(apps, CompatLevel.ok)}.',
             updateApp: true);
       case CompatLevel.ok:
@@ -106,11 +106,11 @@ CompatResult evaluateCompat(Map<String, dynamic> health,
       case CompatLevel.incompatible:
         return CompatResult(CompatLevel.incompatible,
             title: 'Update the server to connect',
-            message: 'Verlium $appLabel works with server ${describeRanges(servers)}; the server is on $server.');
+            message: 'Verlium $appVersion works with server ${describeRanges(servers)}; the server is on $server.');
       case CompatLevel.readOnly:
         return CompatResult(CompatLevel.readOnly,
             title: 'Read-only until the server is updated',
-            message: 'Verlium $appLabel only reads from server $server. Full support: '
+            message: 'Verlium $appVersion only reads from server $server. Full support: '
                 '${describeRanges(servers, CompatLevel.ok)}.');
       case CompatLevel.ok:
     }

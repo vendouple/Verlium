@@ -60,7 +60,7 @@ class _UpdateBannersState extends State<UpdateBanners> {
               _Card(
                 icon: Icons.system_update_alt_rounded,
                 title: 'Verlium ${u.app!.label} is available',
-                body: 'You have $appLabel.${u.installing ? ' Downloading and installing…' : ''}',
+                body: 'You have $appVersion.${u.installing ? ' Downloading and installing…' : ''}',
                 busy: u.installing,
                 action: Theme.of(context).platform == TargetPlatform.android ? 'Download' : 'Update and restart',
                 onAction: u.installApp,

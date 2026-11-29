@@ -87,7 +87,9 @@ Logs: `journalctl -u verlium -f` and `journalctl -u verlium-update`.
 
 Every push to `main` that touches `app/` runs `.github/workflows/build-apps.yml`. It builds
 `verlium-android.apk` and `verlium-windows-setup.exe` (plus a portable zip) and publishes them as a GitHub
-release tagged `v<version>-build.<run number>`. The apps check the latest release at startup (and from
+release titled `Verlium X.Y.Z` (from `version:` in `app/pubspec.yaml`). Each release needs a new version: a push
+whose version is already released fails, so bump it first. Tags are `vX.Y.Z-build.<run number>` through 1.4.x
+(1.3.x apps only read that form) and plain `vX.Y.Z` from 2.0.0. The apps check the latest release at startup (and from
 Settings → Check for updates). Windows downloads the installer, runs it silently and reopens; Android
 opens the APK download for the system installer.
 

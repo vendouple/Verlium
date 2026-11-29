@@ -569,7 +569,12 @@ class NotebookStore extends ChangeNotifier {
 
 /// The question sent for "ask about this": the user's words plus the part of the answer they mean.
 String asideQuestion(String question, String quote, bool hasImage) {
-  final q = question.trim().isEmpty ? 'Explain this part in more detail.' : question.trim();
+  final whole = quote.trim().isEmpty && !hasImage; // "Ask about this answer"
+  final q = question.trim().isNotEmpty
+      ? question.trim()
+      : whole
+          ? 'Explain this answer in more detail.'
+          : 'Explain this part in more detail.';
   if (quote.trim().isNotEmpty) {
     final quoted = quote.trim().split('\n').map((l) => '> $l').join('\n');
     return 'About this part of your answer:\n$quoted\n\n$q';

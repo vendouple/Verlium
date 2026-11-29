@@ -76,7 +76,7 @@ class SettingsButton extends StatelessWidget {
         const PopupMenuItem(value: 'server', child: MenuRow(Icons.dns_outlined, 'Server & updates')),
         PopupMenuItem(
           value: 'updates',
-          child: MenuRow(Icons.system_update_alt_rounded, 'Check for updates', trailing: appLabel),
+          child: MenuRow(Icons.system_update_alt_rounded, 'Check for updates', trailing: appVersion),
         ),
         const PopupMenuItem(value: 'changelog', child: MenuRow(Icons.history_rounded, "What's new")),
       ],

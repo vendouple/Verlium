@@ -1,12 +1,9 @@
 ; Inno Setup script for the Verlium Windows app. CI builds it with:
-;   iscc /DAppVersion=1.0.0 /DAppBuild=42 /DSourceDir=..\build\windows\x64\runner\Release installer.iss
+;   iscc /DAppVersion=1.4.0 /DSourceDir=..\build\windows\x64\runner\Release installer.iss
 ; Installs per user (no admin prompt), so the in-app updater can run it silently:
 ;   verlium-windows-setup.exe /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS
 #ifndef AppVersion
   #define AppVersion "0.0.0"
-#endif
-#ifndef AppBuild
-  #define AppBuild "0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\build\windows\x64\runner\Release"
@@ -15,8 +12,8 @@
 [Setup]
 AppId={{6F1C2B7E-4D52-4C1A-9E0B-7A3D5C8B2F10}
 AppName=Verlium
-AppVersion={#AppVersion}+{#AppBuild}
-AppVerName=Verlium {#AppVersion} (build {#AppBuild})
+AppVersion={#AppVersion}
+AppVerName=Verlium {#AppVersion}
 AppPublisher=Verlium
 AppPublisherURL=https://github.com/vendouple/Verlium
 DefaultDirName={localappdata}\Programs\Verlium
