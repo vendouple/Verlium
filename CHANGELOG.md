@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.1
+
+**App and server versions**
+- The app and the server now check that they work together. The server says which app versions it serves
+  (fully, read-only, or not at all) and the app says which server versions it needs; the stricter side wins.
+- Small server changes keep older apps working. Bigger ones make older apps read-only; changes they can't
+  handle at all stop them until they're updated. 1.3.1 changes nothing for apps, so 1.3.0 apps still work.
+- From 1.3.1 on, a mismatch shows a card on the home screen saying which side to update, with an *Update app*
+  or *Update server* button. While it's read-only the app can open and read everything but not change
+  anything; when it's incompatible nothing loads until the update. Apps before 1.3.1 have no card: a server
+  that stops them shows up as failed requests.
+- A server older than 1.3.1 doesn't report compatibility; the 1.3.1 app still works with it and notes it in the
+  console.
+- Each side keeps a list of version ranges (full or read-only), so it can support several versions at once or
+  single out one bad build.
+
+**Ask about this**
+- The box you drag over part of an answer can be moved and resized after you draw it (drag inside it, or its
+  corners and edges), then you click **Ask about this** (or press Enter). *Draw again* and Esc are next to it.
+- Dragging near the top or bottom of the chat scrolls it, so the box can cover more than one screen; the mouse
+  wheel scrolls while it's open too. On phones, drawing the box no longer scrolls the chat instead.
+- Right-click an answer and choose **Select all** to select just that answer (not the whole chat); the
+  *Ask about this* button appears next to it, so long passages don't need dragging.
+
 ## 1.3.0
 
 **Answers**

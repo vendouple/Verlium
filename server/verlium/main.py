@@ -6,9 +6,9 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 
-from . import db, planner, worker
+from . import compat, db, planner, worker
 from .config import get_settings
 from .routers import activity, chat, notebooks, notes, settings, sources, studio
 from .routers import planner as planner_router
@@ -40,10 +40,12 @@ app = FastAPI(title="Verlium", version=system.VERSION, lifespan=lifespan)
 
 for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,
           planner_router.router, system.router):
-    app.include_router(r, prefix="/api", dependencies=[Depends(require_token)])
+    app.include_router(r, prefix="/api", dependencies=[Depends(require_token), Depends(compat.require_compatible_app)])
 
 
 @app.get("/health")
-async def health():
+async def health(x_verlium_app: str = Header(default="")):
+    """Open to everyone (no token, no app check), so any app can see why it can't connect."""
     row = await db.fetch_one("SELECT 1 ok FROM dual")
-    return {"ok": bool(row), "service": "verlium", "version": app.version, "commit": COMMIT}
+    return {"ok": bool(row), "service": "verlium", "version": app.version, "commit": COMMIT,
+            "compat": compat.info(), "app": compat.app_status(x_verlium_app.strip())}
