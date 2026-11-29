@@ -1,10 +1,104 @@
 # Answers that explain like ChatGPT
 
-Status (2026-11-29): **steps 1, 2, 3 and 5 done, in 1.4.0** (server, plus the Configure chat dialog). Step 4 (the
-widget kit out of the prompt) is deferred: measured, it doesn't affect the teaching (see below). The original
-plan follows the results.
+Status (2026-11-29): **done for 1.4.0.** One chat that picks its mode (talk, teach, guide, write, check), teaches
+the way ChatGPT does when you're learning, shows the given values and final answer in cards next to the diagrams,
+and has subject notes from maths to code. The server change works with older apps (without cards); the app adds
+cards and drops Learning Guide. The first round of work (the teaching prompt) is under "Round 1", the original
+plan after that.
 
-## Results
+**Moved to 2.0.0** (by decision, not measured): Studio from the chat (offering and making a quiz, flashcards,
+infographic and so on as tool calls), making files (PDF, Word, slides) and images from the chat, and taking the
+widget kit out of the prompt (step 4). Until then, asked for a file, Verlium writes the full content and says
+the file itself isn't available yet.
+
+## Final results (round 2)
+
+38 cases, each answered twice by GPT 6.2 Sol (effort high) through Pollinations, judged by `claude-sonnet-5.5` in
+both orders (a win counts only when both orders agree). 31 come from the user's own ChatGPT chats with ChatGPT's
+answer as the reference:
+- LU factorisation and row reduction;
+- a calculus course from tangent lines to optimisation, including "just give me what to write";
+- Chinese workbook pages;
+- a linear algebra report: choosing a topic, opinions, writing it, asking for a PDF;
+- C programming: fixes, online-judge tasks, beginner questions.
+
+7 have no reference and are judged on the rubric and a note of what a good answer does: physics, chemistry,
+literature, essay planning, two guide-mode cases (the student wants to try; the student sends a wrong step), and
+everyday advice. Before = the prompt before this work (`server/evals/prompt_before_teaching.txt`), run again with
+the same judge.
+
+| | Before | After |
+| --- | --- | --- |
+| Wins against ChatGPT's answer (ours–ChatGPT) | 23–25 | **45–4** |
+| Rubric items met | 89 % | 95 % |
+| LU page 1–10, all runs | 10/10 | 10/10 |
+
+| Case | Words: before → after (ChatGPT) | Words/sentence: before → after (ChatGPT) | Visuals: before → after (ChatGPT) | Rubric: before → after | Wins vs ChatGPT (ours–ChatGPT): before → after |
+| --- | --- | --- | --- | --- | --- |
+| lu_followup_m21 | 99 → 181 (290) | 16 → 15 (8.8) | 0 → 1 (1) | 96% → 100% | 1–1 → 2–0 |
+| q13_followup | 189 → 248 (175) | 15 → 13 (14.6) | 1 → 3 (1) | 92% → 100% | 0–2 → 2–0 |
+| calc_refresh | 389 → 738 (1041) | 15 → 14 (14.9) | 1 → 7 (8) | 83% → 100% | 0–2 → 0–0 (2 split) |
+| calc_hw_followup | 185 → 158 (221) | 41 → 12 (27.6) | 0 → 0 (0) | 88% → 83% | 1–0 (1 split) → 2–0 |
+| lu_page_detail | 1271 → 1000 (1011) | 37 → 24 (12.5) | 2 → 24 (7) | 100% → 100% | 1–0 (1 split) → 2–0 |
+| lu_page | 1197 → 1432 (1748) | 27 → 25 (17.8) | 2 → 25 (9) | 100% → 100% | 1–0 (1 split) → 2–0 |
+| calc_68_88 | 342 → 540 (880) | 20 → 17 (22.6) | 1 → 7 (7) | 71% → 100% | 0–2 → 1–1 |
+| calc_fresh | 410 → 628 (–) | 24 → 13 (–) | 1 → 10 (–) | 100% → 100% | – → – |
+| calc_just_write | 157 → 146 (110) | 18 → 15 (13.8) | 0 → 0 (0) | 100% → 100% | 2–0 → 2–0 |
+| calc_optim | 411 → 589 (810) | 19 → 16 (18.8) | 1 → 6 (4) | 83% → 92% | 0–2 → 1–1 |
+| calc_extrema_mvt | 589 → 1065 (1598) | 21 → 14 (19.5) | 1 → 18 (11) | 67% → 100% | 0–1 (1 split) → 2–0 |
+| calc_cheatsheet | 565 → 760 (1675) | 13 → 13 (11.8) | 0 → 0 (2) | 100% → 100% | 1–0 (1 split) → 2–0 |
+| cn_workbook | 421 → 469 (118) | 10 → 13 (16.9) | 0 → 0 (0) | 96% → 88% | 2–0 → 2–0 |
+| cn_workbook_2 | 825 → 692 (413) | 16 → 12 (15.3) | 0 → 0 (0) | 100% → 100% | 1–0 (1 split) → 2–0 |
+| cn_substitution_2 | 156 → 110 (184) | 10 → 9 (20.4) | 0 → 0 (0) | 67% → 88% | 2–0 → 1–0 (1 split) |
+| cn_substitution | 401 → 486 (198) | 10 → 13 (11.6) | 0 → 0 (1) | 100% → 100% | 2–0 → 2–0 |
+| report_topic | 259 → 246 (481) | 15 → 17 (21.9) | 0 → 0 (2) | 96% → 88% | 2–0 → 1–1 |
+| report_others | 292 → 288 (383) | 21 → 23 (22.5) | 0 → 0 (0) | 96% → 96% | 2–0 → 2–0 |
+| report_write_drone | 564 → 737 (820) | 18 → 15 (14.9) | 0 → 0 (1) | 75% → 79% | 0–1 (1 split) → 1–0 (1 split) |
+| report_opinion | 239 → 258 (332) | 17 → 18 (18.4) | 0 → 0 (0) | 100% → 100% | 2–0 → 2–0 |
+| report_pdf | 102 → 444 (–) | 11 → 13 (–) | 0 → 0 (–) | 100% → 100% | – → – |
+| report_overlap | 267 → 230 (244) | 22 → 18 (40.7) | 0 → 0 (0) | 96% → 96% | 1–0 (1 split) → 1–0 (1 split) |
+| code_setspace | 42 → 86 (48) | 17 → 17 (24.0) | 0 → 0 (0) | 100% → 100% | 0–2 → 1–0 (1 split) |
+| code_fix_format | 50 → 80 (76) | 10 → 14 (9.5) | 0 → 0 (0) | 96% → 100% | 0–2 → 2–0 |
+| code_gcd_lcm | 82 → 168 (170) | 17 → 14 (14.2) | 0 → 0 (0) | 83% → 96% | 0–2 → 2–0 |
+| code_ifelse_example | 23 → 64 (91) | 10 → 11 (18.2) | 0 → 0 (0) | 54% → 83% | 0–1 (1 split) → 2–0 |
+| code_bruteforce | 99 → 198 (125) | 16 → 18 (20.8) | 0 → 0 (1) | 79% → 83% | 0–2 → 2–0 |
+| code_array_wa | 121 → 256 (588) | 14 → 14 (32.7) | 0 → 0 (0) | 92% → 100% | 2–0 → 2–0 |
+| code_ampersand | 79 → 122 (214) | 13 → 17 (8.9) | 0 → 0 (0) | 79% → 89% | 0–2 → 0–1 (1 split) |
+| code_scanf_explain | 188 → 234 (318) | 18 → 15 (12.7) | 1 → 0 (1) | 96% → 100% | 0–1 (1 split) → 2–0 |
+| code_warning | 77 → 135 (171) | 17 → 27 (7.8) | 0 → 0 (0) | 67% → 100% | 0–2 → 0–0 (2 split) |
+| chem_limiting | 197 → 239 (–) | 22 → 14 (–) | 1 → 2 (–) | 100% → 100% | – → – |
+| lit_ozymandias | 330 → 428 (–) | 21 → 21 (–) | 1 → 0 (–) | 83% → 75% | – → – |
+| physics_incline | 309 → 460 (–) | 18 → 14 (–) | 1 → 4 (–) | 100% → 100% | – → – |
+| guide_start | 96 → 70 (–) | 15 → 12 (–) | 0 → 1 (–) | 67% → 92% | – → – |
+| essay_macbeth | 513 → 648 (–) | 20 → 17 (–) | 1 → 0 (–) | 100% → 100% | – → – |
+| guide_check | 50 → 54 (–) | 13 → 10 (–) | 0 → 0 (–) | 100% → 100% | – → – |
+| talk_plan_week | 336 → 327 (–) | 17 → 17 (–) | 1 → 0 (–) | 92% → 100% | – → – |
+
+Wins vs ChatGPT where both judge orders agree (ours–ChatGPT): before 23–25, after 45–4
+
+ChatGPT still wins one of two runs on four cases (calculus 68/88 and 51/52, the report topic, the "&" follow-up),
+none of them in both runs. Visual counts include cards: every worked question gets a Given card and a Final
+answer card, so long solution sets have more boxes than ChatGPT, which uses them in calculus but not in the LU
+chat.
+
+What round 2 found:
+- **Cards took over the working.** At first, results and whole write-ups went into cards and the judge marked the
+  text as skipping steps (the calculus cases flipped to ChatGPT). Cards now hold only the given values and the
+  final answer, and each result is written in the working first.
+- **Coding answers were too thin for a beginner.** ChatGPT shows the fixed code, the output, a "why it works"
+  table (spaces per row before and after) and a simpler alternative. The coding note now asks for that shape:
+  coding went from 8–6 to 13–1.
+- **Bug: matrix rows and array sizes vanished from the chat history.** Citation stripping removed any
+  bracketed number list (`[2, 3, 4]`, `name[50]`) from earlier messages, so a follow-up could lose the question.
+  Now only `[n]` citations, only in Verlium's own answers.
+- **The prompt grew** to 17.3k characters (12.3k before this work): the teaching part with modes and subject
+  notes is 9.3k, the visuals and widget reference 7.3k. Taking the widget kit out (2.0.0) would save ~3.8k.
+
+Seeing answers as the app shows them: `VERLIUM_RENDER=../server/evals/out/<run>/<case>.md flutter test
+test/render_answer_test.dart --update-goldens` writes `app/test/shots/render_<case>_792.png`.
+
+## Round 1: the teaching prompt
+
 
 22 cases, each answered twice with GPT 6.2 Sol (effort high) through Pollinations. 18 come from the user's own
 ChatGPT chats (LU factorisation, row reduction, a calculus course from tangent lines to optimisation, Chinese
@@ -57,11 +151,8 @@ What the measurements showed, besides the prompt:
   prompt size.
 - Pollinations caches identical requests (`x-cache`), so the eval sends a random `seed` per call.
 
-Still short of ChatGPT:
-- **Visuals:** 2–3 per long answer against ChatGPT's 7–11 (it uses many small cards: a formula with a caption, a
-  rule table, a pattern of zeros). A light "card" block, cheaper than a widget, is the likely next step.
-- **Prompt size:** 13.7k characters (12.3k before). The teaching part is 6.5k; the widget reference is 6.6k. Step 4
-  (a widget spec in the answer, built by a second call) would bring it to ~7k.
+Still short of ChatGPT after round 1 (both addressed in round 2): visuals (2–3 per long answer against 7–11) and
+everyday or coding questions, which the eval didn't cover yet.
 
 How to run it: `server/scripts/eval_answers.py` (cases in `server/evals/cases.json`, plus
 `server/evals/refs/cases.json` and the ChatGPT chats, which are git-ignored because they are the user's own),

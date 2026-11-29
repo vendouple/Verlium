@@ -9,17 +9,23 @@ Uploaded images appear as [image_asset_pointer: …] lines (the files themselves
 """
 import json, re, sys
 def load(path):
+    """The largest turbo-stream array passed to streamController.enqueue("...") in the page."""
     s = open(path, encoding='utf-8').read()
-    chunks = re.findall(r'streamController\.enqueue\((".*?")\);', s, re.S)
+    dec = json.JSONDecoder()
     data = None
-    for c in chunks:
-        txt = json.loads(c)
-        txt = txt.strip()
-        if txt.startswith('['):
-            try:
-                arr = json.loads(txt.split('\n')[0]); data = arr if data is None or len(arr) > len(data) else data
-            except Exception as e:
-                pass
+    for m in re.finditer(r'streamController\.enqueue\(', s):
+        try:
+            txt, _ = dec.raw_decode(s, m.end())  # a JSON string literal; raw_decode stops at its closing quote
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(txt, str) or not txt.strip().startswith('['):
+            continue
+        try:
+            arr = json.loads(txt.strip().split('\n')[0])
+        except json.JSONDecodeError:
+            continue
+        if data is None or len(arr) > len(data):
+            data = arr
     return data
 SPECIAL = {-5: None, -7: None, -1: None, -2: None, -3: None, -4: None, -6: None}
 def resolve(arr, i, memo, depth=0):

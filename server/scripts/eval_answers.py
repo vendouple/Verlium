@@ -67,7 +67,7 @@ def ref_turns(chat: str) -> list[dict]:
 
 # ---- making answers comparable -----------------------------------------------------------------------------
 
-VERLIUM_VISUAL = re.compile(r"```(widget|matrix|compare|flow|chart)\n(.*?)(?:```|\Z)", re.S)
+VERLIUM_VISUAL = re.compile(r"```(widget|matrix|compare|flow|chart|card)[^\n]*\n(.*?)(?:```|\Z)", re.S)
 CHATGPT_VISUAL = re.compile(r"^<(grid|card|box)\b.*?^</\1>", re.S | re.M)
 
 
@@ -83,6 +83,8 @@ def _chatgpt_visual(block: str) -> str:
 
 def _verlium_visual(kind: str, body: str) -> str:
     """A Verlium visual block as the text a reader sees: title, captions, cells or steps, widget labels."""
+    if kind == "card":
+        return "[visual (card): " + re.sub(r"\s*\n\s*", " / ", body.strip())[:1200] + "]"
     if kind == "widget":
         title = re.search(r"<h3>(.*?)</h3>", body, re.S)
         labels = re.findall(r"label:\s*['\"]([^'\"]+)", body) + re.findall(r"V\.note\([^,]*,\s*['\"`]([^'\"`]+)", body)
@@ -139,17 +141,24 @@ def metrics(answer: str) -> dict:
 
 
 def correctness(answer: str, expected: dict[str, list[str]]) -> dict:
-    """For each question: do the expected values of x all appear (as a multiset) near the end of its section?"""
-    sections = re.split(r"^#{1,4} (?:.*?(?:Question|Exercise|Problem) )?(\d+)\b.*$", answer, flags=re.M)
+    """For each question: do the expected values of x all appear (as a multiset) near the end of its section?
+    A section runs from its "Question N" heading to the next heading of the same or a higher level."""
+    heads = list(re.finditer(r"^(#{1,4}) (.*)$", answer, re.M))
     by_q: dict[str, str] = {}
-    for i in range(1, len(sections) - 1, 2):
-        by_q[sections[i]] = by_q.get(sections[i], "") + sections[i + 1]
+    for i, h in enumerate(heads):
+        m = re.match(r"(?:.*?(?:Question|Exercise|Problem) )?(\d+)\b", h.group(2))
+        if not m:
+            continue
+        level = len(h.group(1))
+        end = next((n.start() for n in heads[i + 1:] if len(n.group(1)) <= level), len(answer))
+        by_q[m.group(1)] = by_q.get(m.group(1), "") + answer[h.end():end]
     ok = {}
     for q, xs in expected.items():
-        tail = by_q.get(q, "")[-900:].replace("−", "-").replace("\\frac{1}{2}", "0.5")
+        sec = by_q.get(q, "")
+        marks = [m.start() for m in re.finditer(r"Final answer|\*\*Answer", sec)]
+        tail = (sec[marks[-1]:marks[-1] + 700] if marks else sec[-900:]).replace("−", "-").replace("\\frac{1}{2}", "0.5")
         found = Counter(n.lstrip("+") for n in re.findall(r"(?<![\w.])[-+]?\d+(?:\.\d+)?", tail))
-        need = Counter(xs)
-        ok[q] = bool(tail) and all(found[k] >= v for k, v in need.items())
+        ok[q] = bool(tail) and all(found[k] >= v for k, v in Counter(xs).items())
     return {"correct": sum(ok.values()), "of": len(ok), "missing_or_wrong": [q for q, v in ok.items() if not v]}
 
 
@@ -214,6 +223,8 @@ def build(case: dict, variant: str) -> list[dict]:
     if case.get("history"):
         # routers/chat.py sends the last 12 messages of a chat
         history = ref_turns(case["history"]["chat"])[: case["history"]["turns"]][-12:]
+    elif case.get("history_inline"):
+        history = case["history_inline"]
     images = case.get("images") or []
     attachment = case.get("attachment", "")
     if images:  # the header attachments.build_input writes for a model that can see
@@ -226,8 +237,10 @@ def build(case: dict, variant: str) -> list[dict]:
     return msgs
 
 
-JUDGE_PROMPT = """You are an experienced teacher judging two answers a study app gave a student. Visuals were replaced
-by one-line [visual …] labels; judge the teaching in the text, and count a visual only as support.
+JUDGE_PROMPT = """You are an experienced teacher judging two answers a study app gave a student. Each visual was
+replaced by a [visual …] label with the text a reader sees in it. A card (a titled box of text and maths, such as
+"Given" or "Final answer") is read like the text around it. A diagram or interactive widget counts only as support:
+the teaching around it must stand without it.
 
 The student's request (with earlier chat, if any):
 <<<
@@ -243,7 +256,7 @@ Answer B:
 <<<
 {b}
 >>>
-
+{expect}
 For each answer decide yes/no:
 - complete: does everything the student asked (every question, every part)
 - explains_why: says why each step or idea is done, not only what is done
@@ -270,13 +283,19 @@ def _judge_msg(prompt: str, images: list[str]) -> list[dict]:
                                          *({"type": "image_url", "image_url": {"url": u}} for u in images)]}]
 
 
-async def judge(client: httpx.AsyncClient, request: str, ours: str, ref: str, images: list[str]) -> dict:
+def _expect(note: str) -> str:
+    return f"\nWhat a good answer does here (from the teacher who set this case): {note}\n" if note else ""
+
+
+async def judge(client: httpx.AsyncClient, request: str, ours: str, ref: str, images: list[str],
+                expect: str = "") -> dict:
     """Pairwise in both orders; a win counts only when both orders agree."""
     out = {}
     for order in ("ours_first", "ref_first"):
         a, b = (ours, ref) if order == "ours_first" else (ref, ours)
         r = await chat(client, _judge_msg(JUDGE_PROMPT.format(
-            request=request[-6000:], a=normalise(a)[:60000], b=normalise(b)[:60000]), images), model=JUDGE)
+            request=request[-6000:], a=normalise(a)[:60000], b=normalise(b)[:60000], expect=_expect(expect)), images),
+            model=JUDGE)
         m = re.search(r"\{.*\}", r["text"], re.S)
         try:
             v = json.loads(m.group(0)) if m else {}
@@ -292,10 +311,11 @@ async def judge(client: httpx.AsyncClient, request: str, ours: str, ref: str, im
     return out
 
 
-async def judge_alone(client: httpx.AsyncClient, request: str, ours: str, images: list[str]) -> dict:
+async def judge_alone(client: httpx.AsyncClient, request: str, ours: str, images: list[str], expect: str = "") -> dict:
     """Rubric only (cases without a ChatGPT answer): judge against an empty B and keep A's marks."""
     r = await chat(client, _judge_msg(JUDGE_PROMPT.format(
-        request=request[-6000:], a=normalise(ours)[:60000], b="(no second answer)"), images), model=JUDGE)
+        request=request[-6000:], a=normalise(ours)[:60000], b="(no second answer)", expect=_expect(expect)), images),
+        model=JUDGE)
     m = re.search(r"\{.*\}", r["text"], re.S)
     try:
         return {"ours": json.loads(m.group(0)).get("A") if m else None}
@@ -370,9 +390,9 @@ async def main() -> None:
                     imgs = [image_uri(n) for n in case.get("images") or []]
                     if case.get("ref"):
                         ref = ref_turns(case["ref"]["chat"])[case["ref"]["turn"]]["content"]
-                        row["judge"] = await judge(client, request, r["text"], ref, imgs)
+                        row["judge"] = await judge(client, request, r["text"], ref, imgs, case.get("expect", ""))
                     else:
-                        row["judge"] = await judge_alone(client, request, r["text"], imgs)
+                        row["judge"] = await judge_alone(client, request, r["text"], imgs, case.get("expect", ""))
                 results.append(row)
                 print(f"  {case['id']}#{i}: {row['prose_words']} words, {row['seconds']} s, finish={row['finish']}"
                       + (f", judge={row['judge'].get('verdict', '-')}" if args.judge else ""), flush=True)

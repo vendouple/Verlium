@@ -59,6 +59,15 @@ def app_status(version: str | None, rules: list[dict] | None = None) -> str:
     return "incompatible"
 
 
+def app_at_least(version: str | None, minimum: str) -> bool:
+    """Whether the app can use something added in `minimum` (e.g. ```card answers in 1.4.0). No header means an
+    app older than 1.3.1; an unparsable one ("dev") is a local build, assumed newest."""
+    if not (version or "").strip():
+        return False
+    v = parse(version)
+    return v is None or v >= parse(minimum)
+
+
 def describe(rules: list[dict], level: str | None = None) -> str:
     """ "1.3.0 or newer", "1.3.0 to 1.3.4, 1.4.0 or newer" — the ranges (of one level) in words."""
     parts = []

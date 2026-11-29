@@ -37,7 +37,16 @@ def test_citations_renumbered_in_order():
 
 
 def test_strip_citations():
-    assert strip_citations("Fact [1][2] and more [3, 4].") == "Fact and more."
+    assert strip_citations("Fact [1][2] and more [3].") == "Fact and more."
+    # lists of numbers are data, not citations (1.4.0: matrix rows in a question were being deleted)
+    assert strip_citations("Row 3 is [2, 5, -2], not [0, 2, -6].") == "Row 3 is [2, 5, -2], not [0, 2, -6]."
+
+
+def test_history_keeps_the_users_own_brackets():
+    from verlium.rag import build_messages
+    hist = [{"role": "user", "content": "A = [2] and name[50]"}, {"role": "assistant", "content": "See [1]."}]
+    msgs = build_messages(None, None, hist, "next", [])
+    assert msgs[1]["content"] == "A = [2] and name[50]" and msgs[2]["content"] == "See."
 
 
 def test_text_query_sanitises():

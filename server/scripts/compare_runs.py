@@ -14,13 +14,17 @@ KEYS = ("complete", "explains_why", "defines_terms", "builds_on_prior", "stands_
 
 
 def load(runs: str) -> tuple[dict[str, list[dict]], dict[str, dict]]:
+    """Results per case from comma-separated runs; a case in a later run replaces it from earlier ones (a re-run of
+    some cases after a fix)."""
     by_case: dict[str, list[dict]] = {}
     refs: dict[str, dict] = {}
     for run in filter(None, runs.split(",")):
         d = json.loads((OUT / run / "results.json").read_text(encoding="utf-8"))
         refs.update(d.get("chatgpt") or {})
+        this: dict[str, list[dict]] = {}
         for r in d["results"]:
-            by_case.setdefault(r["case"], []).append(r)
+            this.setdefault(r["case"], []).append(r)
+        by_case.update(this)
     return by_case, refs
 
 

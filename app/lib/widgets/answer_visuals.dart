@@ -35,7 +35,14 @@ class VisualCard extends StatelessWidget {
   final String? title, caption;
   final Widget child;
   final bool fill;
-  const VisualCard({super.key, this.title, this.caption, required this.child, this.fill = false});
+
+  /// A tint name (green, blue, red, amber, grey): colours the title and the border, e.g. a final-answer card.
+  final String? accent;
+
+  /// Text content (a ```card): laid out from the left edge instead of centred like a diagram.
+  final bool text;
+  const VisualCard(
+      {super.key, this.title, this.caption, required this.child, this.fill = false, this.accent, this.text = false});
 
   @override
   Widget build(BuildContext context) {
@@ -46,22 +53,29 @@ class VisualCard extends StatelessWidget {
 
   Widget _card(BuildContext context, bool fill) {
     final v = context.v;
+    final t = tint(v, accent);
     return Container(
+      width: text ? double.infinity : null,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: v.card,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: v.cardBorder),
+        border: Border.all(color: t == null ? v.cardBorder : t.$1.withValues(alpha: .55)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
         children: [
           if (title != null && title!.isNotEmpty) ...[
-            Text(title!, style: vText(15, 22, weight: FontWeight.w600, color: v.textTitle)),
-            const SizedBox(height: 14),
+            Text(title!, style: vText(15, 22, weight: FontWeight.w600, color: t?.$1 ?? v.textTitle)),
+            SizedBox(height: text ? 6 : 14),
           ],
-          if (fill) Expanded(child: Center(child: child)) else Center(child: child),
+          if (text)
+            child
+          else if (fill)
+            Expanded(child: Center(child: child))
+          else
+            Center(child: child),
           if (caption != null && caption!.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(caption!, style: vText(14, 20, color: v.textMuted)),

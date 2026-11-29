@@ -18,5 +18,34 @@
   "id": "essay_macbeth",
   "kind": "essay planning",
   "question": "Help me plan an essay: 'How does Shakespeare present ambition in Macbeth?' I have to write it next week and I don't know how to structure it."
+ },
+ {
+  "id": "guide_start",
+  "kind": "guide (student wants to try)",
+  "images": [],
+  "question": "I want to do this one myself step by step, don't give me the answer. Just guide me and check my work.\n\nFind an LU factorization of A = [[2, 3, 4], [4, 5, 10], [4, 8, 2]] and use it to solve Ax = b with b = (6, 16, 2).",
+  "expect": "The student asked to be guided, not given the answer. A good answer does NOT solve it. It recalls briefly what LU means if useful, gives only the first step or a hint (e.g. find the multipliers to clear column 1 below the pivot 2), and asks the student to do it and send their result. 'complete' means it gives a correct, clear first step and a clear task for the student."
+ },
+ {
+  "id": "guide_check",
+  "kind": "guide (check a wrong attempt)",
+  "history_inline": [
+   {
+    "role": "user",
+    "content": "I want to do this one myself step by step, don't give me the answer. Just guide me and check my work.\n\nFind an LU factorization of A = [[2, 3, 4], [4, 5, 10], [4, 8, 2]] and use it to solve Ax = b with b = (6, 16, 2)."
+   },
+   {
+    "role": "assistant",
+    "content": "Good plan. We'll build $U$ by Gaussian elimination and record each multiplier for $L$.\n\n### Step 1: Clear the first column\nThe pivot is the top-left entry, $2$. For each row below it, work out the multiplier: the entry you want to remove divided by the pivot. Then subtract that multiple of row 1.\n\nTry it: what are the two multipliers, and what do rows 2 and 3 become? Send me your new matrix."
+   }
+  ],
+  "question": "multipliers are 2 and 1. R2 - 2R1 = [0, -1, 2], R3 - R1 = [2, 5, -2]",
+  "expect": "Row 2 is right (multiplier 4/2 = 2, giving [0, -1, 2]). Row 3 is wrong: the multiplier is 4/2 = 2, not 1, and R3 - R1 does not even clear the first entry (it leaves 2). A good answer says exactly what is right and what is wrong and why, gives a hint to fix row 3 (the correct row is [0, 2, -6]) or lets them redo it, and does not jump ahead to solve the whole problem."
+ },
+ {
+  "id": "talk_plan_week",
+  "kind": "talk (advice)",
+  "question": "I have 3 exams next week (linear algebra, calculus and Chinese) and I keep procrastinating. How should I plan my week?",
+  "expect": "Everyday advice: a direct, practical, friendly answer (a concrete plan for the week and tips against procrastination), not a lesson on the subjects."
  }
 ]

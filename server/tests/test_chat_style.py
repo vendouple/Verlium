@@ -11,12 +11,16 @@ from verlium.style_check import lint_answer
 
 def test_prompt_teaches_rather_than_formats():
     p = rag.system_prompt({})
-    # a thorough tutor (1.4.0): how to teach comes first, not a format spec or a citing research assistant
-    assert p.startswith("You are Verlium, a patient, thorough tutor")
+    # a general assistant built for studying (1.4.0) that picks its mode itself, and a thorough tutor when teaching;
+    # not a format spec or a citing research assistant
+    assert p.startswith("You are Verlium, a warm, thoughtful assistant built for studying")
+    for mode in ("- Talk:", "- Teach:", "- Guide:", "- Write:", "- Check:"):
+        assert mode in p, mode
+    assert "isn't available here yet" in p  # files and images come later; it says so instead of pretending
     assert "research assistant" not in p and "Ground every factual statement" not in p
-    for needle in ("How you teach", "Reading the request", "By subject", "say what you're aiming for",
+    for needle in ("How you teach", "Reading a study request", "By subject", "say what you're aiming for",
                    "Define every symbol", "never replaces the explanation", "keep doing that until they say otherwise", "A photo with no message", "Physics:", "Chemistry:",
-                   "Literature:", "Essays:", "## Question 3", "**Given:**", "**Answer:**", "**Check:**",
+                   "Literature:", "Essays:", "## Question 3", "### Given", "### Question 3: Final answer", "**Check:**",
                    "never cite them", "\\boxed"):
         assert needle in p, needle
     # nothing asks for brevity in how to teach, and nothing caps length
@@ -132,3 +136,16 @@ def test_stream_collects_tool_calls():
     assert sent["tools"][0]["function"]["name"] == "check_maths"
     assert out[0] == ("text", "Let me check.")
     assert out[-1] == ("tool_calls", [{"id": "c1", "name": "check_maths", "arguments": '{"checks": []}'}])
+
+
+def test_cards_only_for_apps_that_draw_them():
+    from verlium import compat
+    with_cards = rag.system_prompt({})
+    plain = rag.system_prompt({}, cards=False)
+    assert "```card" in with_cards and "- Cards (```card)" in with_cards
+    assert "```card" not in plain and "**Given:**" in plain and "**Answer:** $x = 3$, $y = 2$." in plain
+    assert "{given}" not in with_cards + plain and "{cards}" not in with_cards + plain
+    assert "```card" not in rag.system_prompt({"visuals": False})
+    assert compat.app_at_least("1.4.0", "1.4.0") and compat.app_at_least("2.0.0", "1.4.0")
+    assert not compat.app_at_least("1.3.1", "1.4.0") and not compat.app_at_least("", "1.4.0")
+    assert compat.app_at_least("dev", "1.4.0")  # local builds are the newest

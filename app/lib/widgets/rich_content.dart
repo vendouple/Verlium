@@ -38,6 +38,25 @@ class VisualSeg extends Segment {
   VisualSeg(this.lang, this.json);
 }
 
+/// A ```card: a titled card around ordinary answer content (markdown and maths), e.g. the given values of a
+/// question, its final answer, or what to write for homework. The first line, when it is a heading (`### Given`)
+/// or only bold (`**Final answer**`), is the title; the fence may name a tint: ```card green.
+class CardSeg extends Segment {
+  final String? title, tint;
+  final String body;
+  CardSeg(this.title, this.body, this.tint);
+
+  factory CardSeg.parse(String info, String body) {
+    final lines = body.trimLeft().split('\n');
+    final first = lines.isEmpty ? '' : lines.first.trim();
+    final m = RegExp(r'^(?:#{1,6}\s+(.+)|\*\*(.+)\*\*:?)$').firstMatch(first);
+    final title = m == null ? null : (m.group(1) ?? m.group(2))!.trim();
+    final rest = m == null ? body.trim() : lines.skip(1).join('\n').trim();
+    final tint = info.trim().split(RegExp(r'\s+')).firstOrNull;
+    return CardSeg(title, rest, tint == null || tint.isEmpty ? null : tint);
+  }
+}
+
 /// A `---` rule between sections, given more room than markdown's own.
 class DividerSeg extends Segment {}
 
@@ -48,10 +67,10 @@ class PendingSeg extends Segment {
 }
 
 const _nativeLangs = {'matrix', 'compare', 'flow'};
-const _visualLangs = {'chart', 'widget', 'html', 'svg', 'math', 'latex', 'tex', ..._nativeLangs};
+const _visualLangs = {'chart', 'widget', 'html', 'svg', 'math', 'latex', 'tex', 'card', ..._nativeLangs};
 
-// ```lang ... ```   |   $$ ... $$   |   \[ ... \]
-final _blockRe = RegExp(r'```([\w-]*)[^\n]*\n([\s\S]*?)(?:```|$)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]');
+// ```lang info ... ```   |   $$ ... $$   |   \[ ... \]
+final _blockRe = RegExp(r'```([\w-]*)([^\n]*)\n([\s\S]*?)(?:```|$)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]');
 
 List<Segment> splitSegments(String text) {
   final out = <Segment>[];
@@ -79,9 +98,11 @@ List<Segment> splitSegments(String text) {
     addText(text.substring(pos, m.start));
     pos = m.end;
     if (full.startsWith('```')) {
-      final body = m.group(2)!;
+      final body = m.group(3)!;
       final closed = full.trimRight().endsWith('```') && full.length > 6 + lang.length;
-      if (!closed) {
+      if (lang == 'card') {
+        out.add(CardSeg.parse(m.group(2)!, body)); // a card is text: show it while it streams
+      } else if (!closed) {
         out.add(PendingSeg(lang, body.length));
       } else if (_nativeLangs.contains(lang)) {
         out.add(VisualSeg(lang, body));
@@ -93,7 +114,7 @@ List<Segment> splitSegments(String text) {
         out.add(WidgetSeg(body));
       }
     } else {
-      out.add(MathSeg((m.group(3) ?? m.group(4))!.trim()));
+      out.add(MathSeg((m.group(4) ?? m.group(5))!.trim()));
     }
   }
   addText(text.substring(pos));
@@ -156,6 +177,16 @@ class RichContent extends StatelessWidget {
           WidgetSeg(:final html) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: HtmlWidgetView(key: ValueKey('w$i${html.hashCode}'), html: html),
+            ),
+          CardSeg(:final title, :final body, :final tint) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: VisualCard(
+                title: title,
+                accent: tint,
+                text: true,
+                child: RichContent(
+                    data: body, citations: citations, onCitation: onCitation, fontSize: fontSize, lineHeight: lineHeight),
+              ),
             ),
           PendingSeg() => _Pending(seg: s),
         },

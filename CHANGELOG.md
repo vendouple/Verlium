@@ -2,18 +2,32 @@
 
 ## 1.4.0
 
-**Answers that teach** (server only; older apps get it too)
-- Verlium now explains the way ChatGPT does instead of writing a compressed version of the same lesson. Before
-  each step it says what it is aiming for, shows the calculation itself, defines every symbol, shows a new idea
-  on an example before naming it, recalls rules you may have forgotten before using them, and points out the
-  trick, the common mistake and the special case. Visuals add to the explanation instead of replacing it.
-- One chat, no modes. It works out what you need: every exercise on a page worked in full, a concept taught
-  from what you already know, a quick answer kept short, a summary when you ask for one. If you said earlier
-  in the chat how you want answers ("just give me what to write"), it keeps doing that.
-- Notes for each subject: maths, physics, chemistry, literature, essays and language worksheets.
+**Answers like ChatGPT's**
+- One chat that works out what you need from your message, with nothing to pick:
+  - **Talk:** everyday questions, advice and opinions get a direct, natural answer.
+  - **Teach:** homework, "explain", "I don't understand" or a photo get a full lesson.
+  - **Guide:** "let me try", "check my work" get one step at a time, with your attempt checked.
+  - **Write:** a report, script or essay draft is written in full to your requirements.
+  - **Check:** "does this meet the requirements?" gets an item-by-item check.
+  - If you said earlier in the chat how you want answers ("just give me what to write"), it keeps doing that.
+- When teaching, Verlium explains the way ChatGPT does instead of writing a compressed version of the same
+  lesson. Before each step it says what it is aiming for and shows the calculation itself, including the last
+  step before each result. It defines every symbol, shows a new idea on an example before naming it, recalls
+  rules you may have forgotten before using them, links to earlier work in the chat, and points out the trick,
+  the common mistake and the special case.
+- Notes for each subject: maths, physics, chemistry, literature, essays, language worksheets (answer tables with
+  pinyin and English) and code (for beginners: the corrected code with each change pointed out, a trace of why it
+  works, the expected output and the exact online-judge format).
+- **Cards:** each question's given values and its final answer appear in titled boxes (green for the answer),
+  like ChatGPT's, next to the diagrams, charts, interactive widgets and an end-of-lesson quiz. The working always
+  stays in the text. Apps before 1.4.0 get the same answers without cards.
 - A photo sent with no message is treated as "help me with this" (it used to be asked "What's in this image?",
   so it described the page instead of doing it). A new photo that continues earlier work answers only the new
   part.
+- Fixed: lists of numbers in your earlier messages (a matrix row like [2, 3, 4], `name[50]`) were being deleted
+  from the chat history as if they were citations, so a follow-up could lose the question's data.
+- Asked for a PDF or other file, Verlium writes the full content and says that making the file isn't
+  available yet (files, images and Studio from the chat are planned for 2.0.0).
 - *Learning Guide* is gone from Configure chat (the server ignores it, so older apps showing it get the same
   answers); *Custom* instructions still apply.
 - The last line of an answer's steps says which model answered, at what effort, how many tokens it wrote

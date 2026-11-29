@@ -5,11 +5,11 @@ import logging
 import re
 import time
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import attachments, blobs, db, mathcheck, memory, rag, turns, worker
+from .. import attachments, blobs, compat, db, mathcheck, memory, rag, turns, worker
 from ..providers import ProviderError, require_role
 from .notebooks import get_or_404
 
@@ -173,7 +173,7 @@ async def clear_history(nid: str):
 # ---- ask --------------------------------------------------------------------------
 
 @router.post("/notebooks/{nid}/chat")
-async def ask(nid: str, body: AskIn):
+async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
     """SSE stream: start → step* → (thinking | delta)* → done (final renumbered message) | error."""
     nb = await get_or_404(nid)
     if not body.question.strip() and not body.attachment_ids:
@@ -257,6 +257,7 @@ async def ask(nid: str, body: AskIn):
     effort = body.reasoning_effort or cfg.params.get("reasoning_effort") or "high"
     verbosity = cfg.params.get("verbosity") or "high"
     rejected = REJECTED.setdefault(cfg.model_id, set())
+    cards = compat.app_at_least(x_verlium_app, "1.4.0")  # older apps would show ```card blocks as code
 
     async def stream():
         yield sse("start", {"user_message_id": user_id, "thread_id": thread_id, "incognito": body.incognito})
@@ -286,7 +287,7 @@ async def ask(nid: str, body: AskIn):
         sent: dict = {}
         while True:
             messages = rag.build_messages(cfg, nb["chat_config"], hist, question, chunks, personal,
-                                          images=images, attachment_text=att_text) + extra
+                                          images=images, attachment_text=att_text, cards=cards) + extra
             round_start, calls = len(text_parts), None
             left_out = rejected | {name for name, _ in tried}
             sent = {k: v for k, v in {"reasoning_effort": effort, "verbosity": verbosity,
