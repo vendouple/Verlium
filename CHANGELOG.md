@@ -1,6 +1,40 @@
 # Changelog
 
-## 1.2.0 (in progress on `dev`)
+## 1.3.0
+
+**Answers**
+- Verlium now reaches for visuals the way ChatGPT does: an interactive widget whenever something can vary
+  (sliders, a draggable point, step-through, a quiz), a matrix, comparison or flow card for fixed structures. The
+  widget kit is always available to the model instead of only when you ask for something interactive.
+- Explanations follow ChatGPT's shape: a direct answer first, the visual, then how and why it works, the key
+  formula boxed, one worked example and a **Key idea** line.
+- The model's thinking renders as formatted text, with each step's heading on its own line.
+
+**Chat**
+- **Ask about this**: select text in an answer and click *Ask about this* (or right-click it), or use the
+  box button under an answer to drag over any part of it, maths and visuals included, and ask about that part.
+  On a computer the side chat opens right under the answer and leaves the chat as it was; on a phone it opens
+  a new chat branched from that answer.
+- A **↓** button jumps back to the newest message when you've scrolled up.
+- A **prompt rail** down the side of the chat has one line per question. Hover a line to see what was asked and
+  answered, click to jump there. On a phone, tap it for a list.
+- After each answer the model writes a short title for what you asked and a line on what it answered. The chat's
+  title, the rail and its cards use these instead of your raw prompt.
+- The chat box on computers has the same two rows as on phones: the text on top; **+**, thinking effort,
+  dictation and send underneath. The "N sources" count is gone.
+
+**Sources**
+- **Find on the web**: in *Add sources*, say what you want sources about. Verlium writes a few searches, runs them
+  through a search MCP server (Firecrawl, Tavily or your own), lets your Vision model pick the best results, and
+  you choose which to add. Set the provider and API key the first time you use it.
+- Opening a source shows its guide: a summary and the **key points** (new sources get key points). The full text
+  only loads when you ask for it; a citation loads just the passage around what was cited.
+
+**Personalisation**
+- Settings → Personalisation shows a short summary of what Verlium knows about you, and the *Personalised* step
+  of an answer shows it too.
+
+## 1.2.0
 
 **Phones**
 - The notebook has one top bar: ☰ opens a drawer with new chat, incognito, Sources, Studio, the planner, your

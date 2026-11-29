@@ -26,9 +26,9 @@ def test_prompt_routes_and_works_solutions():
         assert lu not in p
 
 
-def test_widget_kit_only_when_asked():
-    plain = rag.system_prompt({}, question="Solve questions 1-10")
-    assert "```matrix" in plain and "V.slider" not in plain and "don't write one here" in plain
+def test_widget_kit_always_offered():
+    plain = rag.system_prompt({}, question="Explain how a lens forms an image")
+    assert "```matrix" in plain and "V.slider" in plain and "only when necessary" not in plain
     asked = rag.system_prompt({}, question="Make an interactive graph of projectile motion")
     assert "V.slider" in asked and "V.play" in asked and "V.plot" in asked
     off = rag.system_prompt({"visuals": False}, question="interactive graph")

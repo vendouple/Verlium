@@ -142,7 +142,8 @@ class MemorySettings(BaseModel):
 @router.get("/memory")
 async def get_memory():
     rows = await db.fetch_all("SELECT id, content, created_at FROM memories WHERE deleted = 0 ORDER BY created_at DESC")
-    return {"enabled": await memory.personalisation_enabled(), "memories": rows}
+    return {"enabled": await memory.personalisation_enabled(), "memories": rows,
+            "profile": await memory.profile_summary() if rows else None}
 
 
 @router.put("/memory")

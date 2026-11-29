@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .. import blobs, db, extract, worker
+from .. import blobs, db, extract, finder, worker
 from .notebooks import get_or_404
 
 router = APIRouter(tags=["sources"])
@@ -90,8 +90,54 @@ async def paste_source(nid: str, body: PasteIn):
 
 
 @router.get("/sources/{sid}")
-async def get_source(sid: str, content: bool = False):
-    return await _get(sid, SRC_COLS + (", content" if content else ""))
+async def get_source(sid: str, content: bool = False, start: int | None = None, end: int | None = None,
+                     around: int = 2500):
+    """With start/end (a citation), only the text around that passage is sent, not the whole source (1.3.0)."""
+    row = await _get(sid, SRC_COLS + (", content" if content else ""))
+    if content and start is not None and end is not None and row.get("content"):
+        text = row["content"]
+        lo, hi = max(0, start - around), min(len(text), end + around)
+        lo = text.rfind("\n", 0, lo) + 1 if lo else 0  # start and end on whole lines
+        nl = text.find("\n", hi)
+        hi = len(text) if nl < 0 or hi >= len(text) else nl
+        row["content"], row["content_offset"], row["content_length"] = text[lo:hi], lo, len(text)
+    return row
+
+
+class DiscoverIn(BaseModel):
+    query: str
+    limit: int = 8
+
+
+@router.post("/notebooks/{nid}/sources/discover")
+async def discover_sources(nid: str, body: DiscoverIn):
+    """Web search through the configured search MCP server; returns candidates for the user to pick from."""
+    nb = await get_or_404(nid)
+    if not body.query.strip():
+        raise HTTPException(400, "Say what you want sources about")
+    try:
+        return await finder.find_sources(body.query.strip()[:500], nb.get("summary") or "", max(1, min(body.limit, 12)))
+    except finder.FinderError as e:
+        raise HTTPException(400, str(e))
+
+
+class FinderIn(BaseModel):
+    provider: str | None = None
+    api_key: str | None = None   # None = keep the stored key
+    url: str | None = None
+
+
+@router.get("/settings/source-finder")
+async def get_finder():
+    return await finder.public_config()
+
+
+@router.put("/settings/source-finder")
+async def set_finder(body: FinderIn):
+    try:
+        return await finder.save_config(body.provider, body.api_key, body.url)
+    except finder.FinderError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/sources/{sid}/file")

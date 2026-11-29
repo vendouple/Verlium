@@ -361,3 +361,8 @@ ALTER TABLE memories ADD (embedding VECTOR(*, FLOAT32))
 /
 ALTER TABLE memories ADD (embed_model VARCHAR2(300))
 /
+
+-- 1.3.0 turn summaries: on a user message, a short title for what was asked (chat header, prompt rail);
+-- on an assistant message, one or two sentences on what the answer covered (prompt rail hover card).
+ALTER TABLE chat_messages ADD (summary VARCHAR2(1000))
+/

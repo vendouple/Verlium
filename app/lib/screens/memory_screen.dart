@@ -15,6 +15,7 @@ class MemoryScreen extends StatefulWidget {
 class _MemoryScreenState extends State<MemoryScreen> {
   bool? _enabled;
   List<Map<String, dynamic>> _memories = [];
+  String? _profile; // what the memories add up to, written by the model
   String? _error;
 
   @override
@@ -29,6 +30,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
       setState(() {
         _enabled = r['enabled'] == true;
         _memories = List<Map<String, dynamic>>.from(r['memories']);
+        _profile = r['profile'] as String?;
         _error = null;
       });
     } catch (e) {
@@ -63,6 +65,25 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     '(goals, background, preferred style). Incognito chats are never used.'),
               ),
             ),
+            if (_profile != null && _enabled != false) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: v.sourceGuide, borderRadius: BorderRadius.circular(20)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    const Icon(Icons.auto_awesome, size: 18),
+                    const SizedBox(width: 8),
+                    Text('What personalisation knows', style: vText(14, 20, weight: FontWeight.w500)),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text(_profile!, style: vText(15, 24, color: v.textStrong)),
+                  const SizedBox(height: 6),
+                  Text('A summary of the memories below. It updates when they change.',
+                      style: vText(12, 16, color: v.textMuted)),
+                ]),
+              ),
+            ],
             const SizedBox(height: 16),
             Row(children: [
               Text('Saved memories', style: vText(18, 24, color: v.textTitle)),

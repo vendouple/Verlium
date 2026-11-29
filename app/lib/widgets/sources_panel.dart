@@ -198,12 +198,38 @@ class _SourceViewerState extends State<_SourceViewer> {
     });
   }
 
+  bool _loadingFull = false;
+
+  Future<void> _loadFull() async {
+    setState(() => _loadingFull = true);
+    try {
+      await widget.store.loadFullSource();
+    } catch (e) {
+      if (mounted) toast(context, 'Could not load the text: $e', level: 'error');
+    }
+    if (mounted) setState(() => _loadingFull = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = context.v;
     final s = widget.store.openSource!;
-    final text = s.content ?? '';
+    final text = s.content;
+    // Highlight offsets are in the whole text; only a window around them may be loaded.
     final hl = widget.store.highlight;
+    final start = hl == null ? null : hl.start - s.contentOffset;
+    final end = hl == null ? null : hl.end - s.contentOffset;
+    final partial = text != null && s.contentLength != null && text.length < s.contentLength!;
+    final fullButton = Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: _loadingFull ? null : _loadFull,
+        icon: _loadingFull
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.article_outlined, size: 18),
+        label: Text(text == null ? 'Show the full text' : 'Show all of the text'),
+      ),
+    );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       PanelHeader(
         title: 'Sources',
@@ -246,20 +272,34 @@ class _SourceViewerState extends State<_SourceViewer> {
                     ]),
                   ],
                 ]),
-              ),
+              )
+            else if (text == null)
+              Text('No guide for this source yet.', style: vText(14, 20, color: v.textMuted)),
             const SizedBox(height: 16),
-            if (hl != null && hl.end <= text.length)
-              SelectableText.rich(TextSpan(style: vText(14, 24, color: v.text), children: [
-                TextSpan(text: text.substring(0, hl.start)),
-                WidgetSpan(child: SizedBox(key: _hlKey, width: 0, height: 0)),
-                TextSpan(
-                  text: text.substring(hl.start, hl.end),
-                  style: TextStyle(backgroundColor: v.primary.withValues(alpha: .35), color: v.textTitle),
+            // The text itself only loads when asked for, or around a cited passage (1.3.0).
+            if (text == null)
+              fullButton
+            else ...[
+              if (hl != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(partial ? 'The cited passage, with the text around it' : 'The cited passage',
+                      style: vText(12, 16, weight: FontWeight.w500, color: v.textMuted)),
                 ),
-                TextSpan(text: text.substring(hl.end)),
-              ]))
-            else
-              SelectableText(text, style: vText(14, 24, color: v.text)),
+              if (start != null && end != null && start >= 0 && end <= text.length && start <= end)
+                SelectableText.rich(TextSpan(style: vText(14, 24, color: v.text), children: [
+                  TextSpan(text: '${s.contentOffset > 0 ? '… ' : ''}${text.substring(0, start)}'),
+                  WidgetSpan(child: SizedBox(key: _hlKey, width: 0, height: 0)),
+                  TextSpan(
+                    text: text.substring(start, end),
+                    style: TextStyle(backgroundColor: v.primary.withValues(alpha: .35), color: v.textTitle),
+                  ),
+                  TextSpan(text: '${text.substring(end)}${partial ? ' …' : ''}'),
+                ]))
+              else
+                SelectableText(text, style: vText(14, 24, color: v.text)),
+              if (partial) ...[const SizedBox(height: 8), fullButton],
+            ],
           ]),
         ),
       ),

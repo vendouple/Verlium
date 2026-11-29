@@ -7,13 +7,13 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import attachments, blobs, db, mathcheck, memory, rag, worker
+from .. import attachments, blobs, db, mathcheck, memory, rag, turns, worker
 from ..providers import ProviderError, require_role
 from .notebooks import get_or_404
 
 router = APIRouter(tags=["chat"])
 
-MSG_COLS = "id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, created_at"
+MSG_COLS = "id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, summary, created_at"
 THREAD_COLS = "id, notebook_id, title, summary, created_at, updated_at"
 NO_DEFAULTS: set[str] = set()  # chat models that rejected the default reasoning_effort/verbosity
 
@@ -33,6 +33,7 @@ class AskIn(BaseModel):
     reasoning_effort: str | None = None   # none | low | medium | high | xhigh | max (models that support it)
     attachment_ids: list[str] = []        # images / videos uploaded via POST /notebooks/{nid}/attachments
     replace_from: str | None = None       # editing: this user message and everything after it is dropped first
+    aside: bool = False                   # "ask about this" side chat: incognito, no turn summary
 
 
 class ThreadPatch(BaseModel):
@@ -122,9 +123,10 @@ async def branch_thread(tid: str, body: BranchIn):
     for m in msgs[:end + 1]:  # one by one: JSON columns are NULL on some rows, which a batch bind can't mix
         await db.execute(
             "INSERT INTO chat_messages (id, notebook_id, thread_id, role, content, citations, thinking, steps, "
-            "attachments, created_at) VALUES (:id, :nb, :t, :r, :c, :cit, :th, :st, :a, :ca)",
+            "attachments, summary, created_at) VALUES (:id, :nb, :t, :r, :c, :cit, :th, :st, :a, :su, :ca)",
             {"id": db.new_id(), "nb": m["notebook_id"], "t": new, "r": m["role"], "c": m["content"],
-             "cit": m["citations"], "th": m["thinking"], "st": m["steps"], "a": m["attachments"], "ca": m["created_at"]})
+             "cit": m["citations"], "th": m["thinking"], "st": m["steps"], "a": m["attachments"],
+             "su": m["summary"], "ca": m["created_at"]})
     return await db.fetch_one(f"SELECT {THREAD_COLS}, :n message_count FROM chat_threads WHERE id=:id",
                               {"id": new, "n": end + 1})
 
@@ -197,9 +199,11 @@ async def ask(nid: str, body: AskIn):
               "detail": f"Read {len(chunks)} passage{'s' if len(chunks) != 1 else ''} from {n_src} "
                         f"source{'s' if n_src != 1 else ''} ({search_ms} ms)"}]
     if n_mem or recap:
+        profile = await memory.cached_profile() if n_mem else None
         steps.append({"type": "memory", "label": "Personalised",
                       "detail": ", ".join(filter(None, [f"{n_mem} memories" if n_mem else "",
-                                                       "recap of your last chat" if recap else ""]))})
+                                                       "recap of your last chat" if recap else ""])),
+                      **({"note": profile} if profile else {})})
 
     user_id = body.id or db.new_id()
     if not body.incognito:
@@ -315,6 +319,22 @@ async def ask(nid: str, body: AskIn):
             await db.execute("UPDATE chat_threads SET summary = NULL WHERE id=:id", {"id": thread_id})
         yield sse("done", {"id": mid, "thread_id": thread_id, "content": text, "citations": cites,
                            "thinking": thinking, "steps": steps})
+        # After the answer: a short title for the request and a line on the answer (chat header, prompt rail).
+        if body.aside or not text:
+            return
+        turn = await turns.summarize_turn(body.question, text, [a.get("name") or a["kind"] for a in atts])
+        if not turn:
+            return
+        title = None
+        if not body.incognito:
+            await db.execute("UPDATE chat_messages SET summary=:s WHERE id=:id", {"s": turn["title"], "id": user_id})
+            await db.execute("UPDATE chat_messages SET summary=:s WHERE id=:id", {"s": turn["summary"], "id": mid})
+            row = await db.fetch_one("SELECT title FROM chat_threads WHERE id=:id", {"id": thread_id})
+            if row and row["title"] in (question[:80], body.question[:80], "New chat"):  # still the raw prompt
+                title = turn["title"]
+                await db.execute("UPDATE chat_threads SET title=:t WHERE id=:id", {"t": title, "id": thread_id})
+        yield sse("turn", {"user_message_id": user_id, "id": mid, "title": turn["title"],
+                           "summary": turn["summary"], "thread_title": title})
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

@@ -134,6 +134,7 @@ class Api {
     String? reasoningEffort,
     List<String> attachmentIds = const [],
     String? replaceFrom,
+    bool aside = false,
   }) async* {
     final req = http.Request('POST', _u('/notebooks/$notebookId/chat'))
       ..headers.addAll(_headers)
@@ -147,6 +148,7 @@ class Api {
         'reasoning_effort': ?reasoningEffort,
         if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
         'replace_from': ?replaceFrom,
+        if (aside) 'aside': true,
       });
     final resp = await _http.send(req);
     if (resp.statusCode >= 400) {

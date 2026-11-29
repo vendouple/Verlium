@@ -36,6 +36,8 @@ class Source {
   bool selected;
   final int? charCount;
   String? content;
+  int contentOffset = 0; // where `content` starts when only the text around a citation was loaded
+  int? contentLength; // the whole text's length then
   final DateTime? createdAt;
 
   Source.fromJson(Map<String, dynamic> j)
@@ -51,6 +53,8 @@ class Source {
         selected = (j['selected'] ?? 1) == 1 || j['selected'] == true,
         charCount = (j['char_count'] as num?)?.toInt(),
         content = j['content'],
+        contentOffset = (j['content_offset'] as num?)?.toInt() ?? 0,
+        contentLength = (j['content_length'] as num?)?.toInt(),
         createdAt = _dt(j['created_at']);
 
   bool get busy => status == 'queued' || status == 'processing';
@@ -86,10 +90,12 @@ class Citation {
 
 class ChatStep {
   final String type, label, detail;
+  final String? note; // e.g. the personalisation profile under "Personalised"
   ChatStep.fromJson(Map<String, dynamic> j)
       : type = j['type'] ?? '',
         label = j['label'] ?? '',
-        detail = j['detail'] ?? '';
+        detail = j['detail'] ?? '',
+        note = j['note'] as String?;
 }
 
 class ChatMessage {
@@ -105,6 +111,10 @@ class ChatMessage {
   String? error;
   DateTime? thinkingStarted;
   Duration? thoughtFor;
+
+  /// Written by the model after the turn: on a question, a short title for what was asked; on an answer,
+  /// a line on what it covered. Shown in the chat header and the prompt rail instead of the raw prompt.
+  String? summary;
 
   ChatMessage({
     required this.id,
@@ -130,6 +140,7 @@ class ChatMessage {
           for (final a in (j['attachments'] ?? const [])) ChatAttachment.fromJson(Map<String, dynamic>.from(a))
         ],
         createdAt = _dt(j['created_at']) ?? DateTime.now(),
+        summary = j['summary'] as String?,
         streaming = false;
 }
 

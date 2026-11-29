@@ -157,3 +157,13 @@ are in `reports/Matching ChatGPT answer content.md`. Changes:
 - A light-theme pass of ChatGPT's interactive blocks and a short video of the projectile animation would
   help refine the kit.
 
+
+### 1.3.0
+
+- The widget kit is always in the prompt. Gating it on keywords made the model treat visuals as "only when
+  necessary" (visible in its reasoning). `VISUALS` now asks for a visual whenever an idea has a shape, a process,
+  a comparison or a quantity that can vary, and prefers an interactive widget when anything can vary.
+- The Explain shape follows the observed ChatGPT order (`docs/ui/chat-style-refs/INTERACTIVE_NOTES.md`): direct
+  answer, the visual, then how and why it works, boxed key formula, one example, a **Key idea** line.
+- Still to check against ChatGPT on the VPS: the same Explain prompts side by side, and whether widgets now
+  appear too often in Solve answers.

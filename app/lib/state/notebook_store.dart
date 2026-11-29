@@ -50,6 +50,11 @@ class NotebookStore extends ChangeNotifier {
   bool incognito = false;
   String? reasoningEffort; // null = model default | none | low | medium | high | xhigh | max
   StreamSubscription<ChatEvent>? _answer;
+  // After 'done' the stream stays open briefly for the turn summary ('turn'); the chat box is free by then.
+  StreamSubscription<ChatEvent>? _tail;
+
+  /// "Ask about this" side chats, by the answer they're about. Not saved: they live while the notebook is open.
+  final Map<String, AsideChat> asides = {};
 
   /// Bumped when something (topic chip, mind-map node, flashcard "Explain") posts to chat,
   /// so the narrow layout can switch to the Chat tab.
@@ -222,9 +227,22 @@ class NotebookStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Opens a source on its guide (summary and key points). From a citation, only the text around the cited
+  /// passage is loaded; the whole text loads on request (loadFullSource).
   Future<void> showSource(String sourceId, {int? start, int? end}) async {
-    openSource = Source.fromJson(await Api.I.get('/sources/$sourceId', {'content': 'true'}));
-    highlight = start != null && end != null ? (start: start, end: end) : null;
+    final cited = start != null && end != null;
+    openSource = Source.fromJson(await Api.I.get('/sources/$sourceId', {
+      if (cited) ...{'content': 'true', 'start': '$start', 'end': '$end'},
+    }));
+    highlight = cited ? (start: start, end: end) : null;
+    notifyListeners();
+  }
+
+  Future<void> loadFullSource() async {
+    final s = openSource;
+    if (s == null) return;
+    final full = Source.fromJson(await Api.I.get('/sources/${s.id}', {'content': 'true'}));
+    if (openSource?.id == s.id) openSource = full;
     notifyListeners();
   }
 
@@ -343,17 +361,29 @@ class NotebookStore extends ChangeNotifier {
             done.thoughtFor = answer.thoughtFor;
             final i = messages.indexOf(answer);
             if (i >= 0) messages[i] = done;
+            answer.streaming = false;
+            _tail = _answer;
+            _answer = null; // the answer is complete: free the chat box while the summary is written
+          case 'turn':
+            for (final m in messages) {
+              if (m.id == e.data['user_message_id']) m.summary = e.data['title'] as String?;
+              if (m.id == e.data['id']) m.summary = e.data['summary'] as String?;
+            }
+            final title = e.data['thread_title'] as String?;
+            if (title != null) threads.where((t) => t.id == threadId).firstOrNull?.title = title;
           case 'error':
             answer.error = e.data['message']?.toString();
         }
         notifyListeners();
       },
       onError: (Object err) {
+        if (!answer.streaming) return; // the summary failed after a finished answer: nothing to show
         answer.error = err.toString();
         _finishAnswer(answer);
       },
       onDone: () {
-        _finishAnswer(answer);
+        if (answer.streaming) _finishAnswer(answer);
+        _tail = null;
         if (isNewThread || !incognito) refreshThreads();
       },
       cancelOnError: true,
@@ -362,7 +392,7 @@ class NotebookStore extends ChangeNotifier {
 
   void _finishAnswer(ChatMessage answer) {
     answer.streaming = false;
-    _answer = null;
+    if (_tail == null) _answer = null;
     notifyListeners();
   }
 
@@ -374,6 +404,33 @@ class NotebookStore extends ChangeNotifier {
     _answer = null;
     notifyListeners();
   }
+
+  // ---- "ask about this" ----------------------------------------------------------
+  /// Opens (or reuses) the side chat about part of an answer: some selected text, or a picture of a region.
+  AsideChat openAside(ChatMessage answer, {String quote = '', ChatAttachment? image}) {
+    final i = messages.indexOf(answer);
+    final question = i > 0 && messages[i - 1].role == 'user' ? messages[i - 1].content : '';
+    final a = asides[answer.id] ??= AsideChat(this, answer.id, question, answer.content);
+    a.setFocus(quote, image);
+    a.open = true;
+    notifyListeners();
+    return a;
+  }
+
+  void closeAside(String answerId) {
+    asides[answerId]?.open = false;
+    notifyListeners();
+  }
+
+  /// Phones: "ask about this" branches the chat at that answer and asks there, in a new chat.
+  Future<void> askInBranch(ChatMessage answer, String question, {String quote = '', ChatAttachment? image}) async {
+    final i = messages.indexOf(answer);
+    if (i > 0 && !incognito && threadId != null) await branchFrom(messages[i - 1]);
+    ask(asideQuestion(question, quote, image != null), attachments: image == null ? const [] : [image]);
+  }
+
+  Future<ChatAttachment> uploadSnip(Uint8List png) async => ChatAttachment.fromJson(
+      Map<String, dynamic>.from(await Api.I.upload('/notebooks/$id/attachments', 'selection.png', png)));
 
   Future<void> clearChat() async {
     await Api.I.delete('/notebooks/$id/chat');
@@ -468,7 +525,117 @@ class NotebookStore extends ChangeNotifier {
   void dispose() {
     _poll?.cancel();
     _answer?.cancel();
+    _tail?.cancel();
+    for (final a in asides.values) {
+      a.dispose();
+    }
     chatRequests.dispose();
+    super.dispose();
+  }
+}
+
+/// The question sent for "ask about this": the user's words plus the part of the answer they mean.
+String asideQuestion(String question, String quote, bool hasImage) {
+  final q = question.trim().isEmpty ? 'Explain this part in more detail.' : question.trim();
+  if (quote.trim().isNotEmpty) {
+    final quoted = quote.trim().split('\n').map((l) => '> $l').join('\n');
+    return 'About this part of your answer:\n$quoted\n\n$q';
+  }
+  return hasImage ? 'About the part of your answer in the attached picture:\n\n$q' : q;
+}
+
+/// A small side conversation about part of one answer (desktop: inline under it). Sent as an incognito chat with
+/// the original question and answer as history, so the main thread stays as it was.
+class AsideChat extends ChangeNotifier {
+  final NotebookStore store;
+  final String answerId, question, answer;
+  AsideChat(this.store, this.answerId, this.question, this.answer);
+
+  bool open = false;
+  String quote = '';
+  ChatAttachment? image;
+  final List<ChatMessage> messages = [];
+  StreamSubscription<ChatEvent>? _sub;
+  bool get responding => _sub != null;
+
+  void setFocus(String q, ChatAttachment? img) {
+    quote = q;
+    image = img;
+    notifyListeners();
+  }
+
+  void ask(String text) {
+    if (responding || (text.trim().isEmpty && quote.isEmpty && image == null)) return;
+    final history = <Map<String, String>>[
+      if (question.isNotEmpty) {'role': 'user', 'content': question},
+      {'role': 'assistant', 'content': answer.length > 16000 ? answer.substring(0, 16000) : answer},
+      for (final m in messages.where((m) => m.error == null && m.content.isNotEmpty))
+        {'role': m.role, 'content': m.content},
+    ];
+    final sent = asideQuestion(text, quote, image != null);
+    final atts = image == null ? const <ChatAttachment>[] : [image!];
+    final user = ChatMessage(
+      id: _uuid.v4(),
+      role: 'user',
+      content: text.trim().isEmpty ? 'Explain this part in more detail.' : text.trim(),
+      attachments: atts,
+    )..summary = quote.isNotEmpty ? quote : null;
+    final reply = ChatMessage(id: 'pending', role: 'assistant', content: '', streaming: true);
+    messages.addAll([user, reply]);
+    quote = '';
+    image = null;
+    notifyListeners();
+    _sub = Api.I
+        .ask(store.id, sent,
+            incognito: true,
+            aside: true,
+            history: history,
+            reasoningEffort: store.reasoningEffort,
+            attachmentIds: [for (final a in atts) a.id])
+        .listen((e) {
+      switch (e.type) {
+        case 'step':
+          reply.steps.add(ChatStep.fromJson(e.data));
+        case 'thinking':
+          reply.thinking += e.data['text'] as String;
+        case 'delta':
+          reply.content += e.data['text'] as String;
+        case 'replace':
+          reply.content = e.data['text'] as String;
+        case 'done':
+          reply.content = e.data['content'] as String? ?? reply.content;
+          reply.citations = [
+            for (final c in (e.data['citations'] as List? ?? const [])) Citation.fromJson(Map<String, dynamic>.from(c))
+          ];
+          reply.streaming = false;
+        case 'error':
+          reply.error = e.data['message']?.toString();
+      }
+      notifyListeners();
+    }, onError: (Object err) {
+      reply.error = err.toString();
+      _end(reply);
+    }, onDone: () => _end(reply), cancelOnError: true);
+  }
+
+  void _end(ChatMessage reply) {
+    reply.streaming = false;
+    _sub = null;
+    notifyListeners();
+  }
+
+  void stop() {
+    _sub?.cancel();
+    for (final m in messages) {
+      m.streaming = false;
+    }
+    _sub = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
     super.dispose();
   }
 }

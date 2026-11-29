@@ -16,6 +16,7 @@ class VMarkdown extends StatelessWidget {
   final List<Citation> citations;
   final void Function(Citation c)? onCitation;
   final double fontSize, lineHeight;
+  final Color? color; // body text colour (default: the theme's text colour)
   const VMarkdown({
     super.key,
     required this.data,
@@ -23,12 +24,13 @@ class VMarkdown extends StatelessWidget {
     this.onCitation,
     this.fontSize = 16,
     this.lineHeight = 26,
+    this.color,
   });
 
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    final body = vText(fontSize, lineHeight, color: v.text);
+    final body = vText(fontSize, lineHeight, color: color ?? v.text);
     final byN = {for (final c in citations) c.n: c};
     final cell = vText(fontSize - 2, lineHeight - 6, color: v.text);
     return MarkdownBody(

@@ -6,6 +6,7 @@ so answering never waits on them. Incognito chats are never stored or summarised
 from __future__ import annotations
 
 import array
+import asyncio
 import logging
 from typing import Any
 
@@ -127,3 +128,51 @@ async def summarize_thread(thread_id: str) -> dict:
             except Exception as e:  # picked up again on the next chat
                 log.warning("embedding new memories failed: %s", e)
     return {"summary": bool(data.get("summary")), "memories_added": added}
+
+
+# ---- personalisation profile (1.3.0) ------------------------------------------------
+# A short summary of what the memories say about the user, shown on the memory screen and under the
+# "Personalised" step of an answer. Cached in app_settings and rebuilt when the memories change.
+_profile_task: asyncio.Task | None = None
+
+
+async def _profile_key() -> str:
+    r = await db.fetch_one("SELECT COUNT(*) n, MAX(created_at) latest FROM memories WHERE deleted = 0")
+    return f"{r['n']}:{r['latest']}"
+
+
+async def profile_summary(force: bool = False) -> str | None:
+    """The profile text, rebuilt now if the memories changed since it was written."""
+    key = await _profile_key()
+    cached = await get_setting("profile") or {}
+    if not force and cached.get("key") == key:
+        return cached.get("text")
+    mems = [r["content"] for r in await db.fetch_all(
+        "SELECT content FROM memories WHERE deleted = 0 ORDER BY created_at DESC FETCH FIRST 120 ROWS ONLY")]
+    if not mems:
+        await set_setting("profile", {"key": key, "text": None})
+        return None
+    cfg = await get_role("vision")  # cheap model; falls back to chat
+    if not cfg:
+        return cached.get("text")
+    try:
+        data = await cfg.client().chat_json(cfg.model_id, (
+            "These are things a tutoring app remembers about its user. Write a short profile, addressed to the "
+            "user, of what personalisation uses: who they are, what they study, and how they like answers. "
+            'Reply with JSON only: {"profile": "2-3 short sentences, starting with \\"You\\""}\n\n'
+            + "\n".join(f"- {m}" for m in mems)), temperature=0.2)
+    except Exception as e:
+        log.warning("profile summary failed: %s", e)
+        return cached.get("text")
+    text = (data.get("profile") if isinstance(data, dict) else None) or None
+    await set_setting("profile", {"key": key, "text": text})
+    return text
+
+
+async def cached_profile() -> str | None:
+    """Never waits on the model: returns the last profile and rebuilds it in the background when stale."""
+    global _profile_task
+    cached = await get_setting("profile") or {}
+    if cached.get("key") != await _profile_key() and (_profile_task is None or _profile_task.done()):
+        _profile_task = asyncio.create_task(profile_summary())
+    return cached.get("text")

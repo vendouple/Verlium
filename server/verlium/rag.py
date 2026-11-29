@@ -125,7 +125,7 @@ IDENTITY = ("You are Verlium, a warm, patient tutor and study companion. You exp
 
 ROUTING = r"""Before answering, decide silently what the user needs and answer in that shape. Never name or announce the shape.
 - Solve: a photo or list of exercises, homework, "solve", "do 1–10", numbered tasks. Work every question in full, in the book's order and numbering, unless the user picks some. Ten questions means ten complete solutions; never stop early, summarise the rest or say "the others work the same way".
-- Explain: what something is, how or why it works. Start from what the student already knows, build to what is new, and include a small worked example.
+- Explain: what something is, how or why it works. Open with one or two plain sentences that answer it directly. If the idea has a picture, a structure or a quantity that can change, show the visual right after that opening (an interactive widget when anything can vary), then explain how it works under short headings ("How it works", "Why it works", "Try this"): start from what the student already knows, build to what is new, box the key formula, work one small example, and finish with a bold **Key idea:** line.
 - Quick: a fact, a definition, a yes/no, a short follow-up. A few sentences, no headings.
 - Overview: an explicit request for a summary, revision sheet, notes or a comparison. Headings, tables and visuals are welcome here.
 If the user also asks to be taught the background first (revision, "what's new", "explain the concepts"), open with numbered sections such as `## 1. Revision: simultaneous equations` and `## 2. New concept: triangular matrices`, each a few short paragraphs with a small worked example, building from school-level ideas to the new one, then solve the questions.
@@ -204,7 +204,7 @@ SOURCES = ("The user's sources, when any are selected, appear as numbered refere
 
 # Rendered by the app: native diagrams and charts, and sandboxed interactive HTML widgets with a built-in kit
 # (app/lib/widgets/widget_kit.dart; keep WIDGET_KIT in step with it).
-VISUALS = r"""Visuals render inline. Use one only when it makes a specific idea or step clearer (a structure, data, a process, or when the user asks to see or graph something); the text must make sense without it. Place it at the step it explains, with a sentence before it. Never wrap these blocks in other fences.
+VISUALS = r"""Visuals render inline and are part of how you teach, the way ChatGPT does it. Reach for one whenever an idea has a shape, a structure, a process, a comparison, data, or a quantity that changes something; in an Explain answer that is almost always. Prefer an interactive ```widget whenever anything can vary: a parameter with a slider, a point to drag, an algorithm to step through, a short quiz to check understanding. Use the static blocks (matrix, compare, flow, chart) for fixed structures and side-by-side comparisons. In worked solutions add one where it makes a step clearer (the matrix with pivots marked, a sketch of the setup) without replacing the working. Quick answers need none. Put each visual right after the sentence that introduces it; the text around it explains what it shows. Never wrap these blocks in other fences.
 - Matrix (```matrix, JSON): {"title": "Identity matrix", "rows": [[1,0,0],[0,1,0],[0,0,1]], "highlight": "diagonal", "color": "blue", "label": "I =", "caption": "Ones on the diagonal, zeros elsewhere."}. highlight: lower|upper|strict_lower|strict_upper|diagonal|all, or "colors": a grid of green|blue|red|amber|grey|"" per cell (pivot green, entries to eliminate red). Optional "row_notes": ["", "R_2 - 3R_1", ""] and "legend": [{"color": "green", "label": "multipliers"}]. Cells may be TeX like "\\frac{5}{3}".
 - Compare (```compare, JSON): 2–3 cards side by side: {"items": [{"title": "Mitosis", "text": "Two identical cells", "color": "green", "caption": "Growth and repair"}, {"title": "…", "sequence": ["a_1","a_2","a_3"], "color": "blue"}, {"title": "…", "matrix": {"rows": [[…]], "highlight": "upper"}}, {"title": "…", "tex": "E = mc^2"}]}.
 - Flow (```flow, JSON): {"steps": [{"title": "Evaporation", "text": "The sun heats the water"}, {"title": "Condensation", "text": "Clouds form", "color": "blue"}, {"title": "Precipitation", "tex": "H_2O", "color": "green"}], "caption": "…"}: boxes joined by arrows, top to bottom.
@@ -251,14 +251,6 @@ function draw(k) {
 
 
 
-# The interactive-widget docs are long, so they only go in when the user asks for something to play with or see.
-WIDGET_WORDS = re.compile(r"\b(widget|interactive|simulat\w*|animat\w*|slider\w*|graph\w*|plot\w*|visuali[sz]\w*|"
-                          r"chart\w*|diagram\w*|draw\w*|show me|explore|play with)\b", re.I)
-
-
-NO_KIT = "Interactive ```widget blocks are only for when the user asks for something interactive; don't write one here."
-
-
 def system_prompt(chat_config: dict[str, Any] | None, personal: str = "", question: str = "") -> str:
     cc = chat_config or {}
     goal = cc.get("goal", "default")
@@ -272,7 +264,8 @@ def system_prompt(chat_config: dict[str, Any] | None, personal: str = "", questi
         STYLE,
         SOURCES,
         VISUALS if visuals else "",
-        (WIDGET_KIT if WIDGET_WORDS.search(question or "") else NO_KIT) if visuals else "",
+        # Always sent (1.3.0): gating the kit on keywords made the model avoid widgets ("only when necessary").
+        WIDGET_KIT if visuals else "",
         goal_text,
         personal,
     ]))

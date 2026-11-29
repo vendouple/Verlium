@@ -126,6 +126,15 @@ async def _ocr_scanned(data: bytes, ex: extract.Extracted) -> extract.Extracted:
     return extract.with_pages(ex, out)
 
 
+def guide_markdown(guide: dict) -> str | None:
+    """The source guide as shown in the app: the summary, then the key points as a list (1.3.0)."""
+    summary = (guide.get("summary") or "").strip()
+    points = [str(p).strip() for p in (guide.get("key_points") or []) if str(p).strip()][:8]
+    if points:
+        summary += "\n\n**Key points**\n\n" + "\n".join(f"- {p}" for p in points)
+    return summary.strip() or None
+
+
 async def _source_guide(text: str, title_hint: str | None) -> dict:
     cfg = await get_role("chat")
     if not cfg:
@@ -135,7 +144,8 @@ async def _source_guide(text: str, title_hint: str | None) -> dict:
     prompt = (
         "You are generating a source guide for a research notebook. Read the source and reply with JSON only:\n"
         '{"title": "short descriptive title (max 80 chars)", "summary": "2-4 sentence summary with the key '
-        'ideas in **bold**", "key_topics": ["3-6 short topic phrases"]}\n\n'
+        'ideas in **bold**", "key_points": ["4-7 key points, one short sentence each: the main facts, ideas or '
+        'formulas a student should take away"], "key_topics": ["3-6 short topic phrases"]}\n\n'
         f"Existing title (may be a filename): {title_hint or 'none'}\n\nSOURCE:\n{excerpt}"
     )
     try:
@@ -206,7 +216,7 @@ async def ingest_source(source_id: str) -> None:
         "UPDATE sources SET content=:content, char_count=:n, title=:title, summary=:summary, "
         "key_topics=:topics, embed_model=:em WHERE id=:id",
         {"id": source_id, "content": text, "n": len(text), "title": (title or "Untitled source")[:1000],
-         "summary": guide.get("summary"), "topics": guide.get("key_topics") or [], "em": embed_model})
+         "summary": guide_markdown(guide), "topics": guide.get("key_topics") or [], "em": embed_model})
     # Update the notebook title/summary before flipping to 'ready', so clients that refresh on 'ready' see it.
     report("Updating notebook summary", progress=90)
     try:

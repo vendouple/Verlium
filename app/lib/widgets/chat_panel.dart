@@ -13,6 +13,7 @@ import '../theme.dart';
 import 'activity_glyphs.dart';
 import 'add_sources_dialog.dart';
 import 'chat_attachments.dart';
+import 'chat_extras.dart';
 import 'common.dart';
 import 'configure_chat_dialog.dart';
 import 'markdown.dart';
@@ -49,16 +50,50 @@ class _ChatPanelState extends State<ChatPanel> {
   }
 
   bool _stickToBottom = true;
+  bool _showJump = false; // the ↓ button: shown once you've scrolled up a screen or so
+  int _current = 0; // the question in view (highlighted on the prompt rail)
+
+  // Keys: user bubbles (to jump to them from the rail) and answers (to find which one a selection is in,
+  // and to take a picture of part of one).
+  final Map<String, GlobalKey> _userKeys = {}, _answerKeys = {};
+  String _selected = ''; // current text selection in the chat
+  Offset? _askAt; // where the "Ask about this" chip sits (desktop, after selecting with the mouse)
+  String? _snipping; // answer being boxed for "ask about part of this"
+  final Map<String, Uint8List> _snips = {}; // picture of the boxed part, by answer
 
   NotebookStore get store => widget.store;
+
+  GlobalKey _keyFor(Map<String, GlobalKey> m, String id) => m.putIfAbsent(id, GlobalKey.new);
 
   @override
   void initState() {
     super.initState();
     store.addListener(_autoScroll);
+    // A chat that is already loaded (e.g. the panel rebuilt on a layout change) opens at its newest message.
+    _lastCount = store.messages.length;
+    _lastLen = store.messages.fold<int>(0, (a, m) => a + m.content.length + m.thinking.length);
+    if (_lastCount > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
+    }
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
-      _stickToBottom = _scroll.position.maxScrollExtent - _scroll.offset < 120;
+      final fromEnd = _scroll.position.maxScrollExtent - _scroll.offset;
+      _stickToBottom = fromEnd < 120;
+      final jump = fromEnd > 400;
+      if (jump != _showJump || _askAt != null) {
+        setState(() {
+          _showJump = jump;
+          _askAt = null; // the chip would drift away from the selection
+        });
+      }
+      // Bubble positions are only up to date after the next layout.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final cur = _visibleQuestion();
+        if (cur != _current) setState(() => _current = cur);
+      });
     });
     _focus.onKeyEvent = (node, e) {
       // Enter sends, Shift+Enter inserts a newline.
@@ -118,6 +153,100 @@ class _ChatPanelState extends State<ChatPanel> {
   }
 
   void _openCitation(Citation c) => store.showSource(c.sourceId, start: c.charStart, end: c.charEnd);
+
+  List<ChatMessage> get _questions => [for (final m in store.messages) if (m.role == 'user') m];
+
+  /// Index of the last question whose bubble is at or above the top third of the chat.
+  int _visibleQuestion() {
+    final qs = _questions;
+    final listBox = context.findRenderObject() as RenderBox?;
+    if (qs.isEmpty || listBox == null) return 0;
+    final line = listBox.localToGlobal(Offset(0, listBox.size.height / 3)).dy;
+    var cur = 0;
+    for (var i = 0; i < qs.length; i++) {
+      final box = _userKeys[qs[i].id]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.localToGlobal(Offset.zero).dy <= line) cur = i;
+    }
+    return cur;
+  }
+
+  /// Scrolls to a question. Far-away ones may not be built yet: jump near them first, then settle on them.
+  Future<void> _jumpTo(int i, [int tries = 0]) async {
+    final qs = _questions;
+    if (i < 0 || i >= qs.length || !_scroll.hasClients) return;
+    final ctx = _userKeys[qs[i].id]?.currentContext;
+    if (ctx != null) {
+      _stickToBottom = false;
+      await Scrollable.ensureVisible(ctx,
+          alignment: .02, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
+      return;
+    }
+    if (tries > 4) return;
+    final all = store.messages.length;
+    final at = store.messages.indexOf(qs[i]);
+    _scroll.jumpTo(_scroll.position.maxScrollExtent * (all <= 1 ? 0 : at / (all - 1)));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(i, tries + 1));
+  }
+
+  /// The list builds lazily, so its length estimate grows on the way down: animate, then settle on the real end.
+  Future<void> _toLatest() async {
+    _stickToBottom = true;
+    await _scroll.animateTo(_scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+    for (var i = 0; i < 5 && _scroll.hasClients; i++) {
+      final end = _scroll.position.maxScrollExtent;
+      if ((end - _scroll.offset).abs() < 1) break;
+      _scroll.jumpTo(end);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// The answer under a point on screen (where a selection was made); else the latest one.
+  ChatMessage? _answerAt(Offset global) {
+    ChatMessage? last;
+    for (final m in store.messages.where((m) => m.role == 'assistant')) {
+      last = m;
+      final box = _answerKeys[m.id]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (global.dy >= top && global.dy <= top + box.size.height + 40) return m;
+    }
+    return last;
+  }
+
+  void _askAboutSelection(Offset global) {
+    final quote = _selected.trim();
+    final m = _answerAt(global);
+    setState(() => _askAt = null);
+    if (quote.isEmpty || m == null || m.streaming) return;
+    if (isPhone(context)) {
+      showAskSheet(context, store, m, quote: quote);
+    } else {
+      store.openAside(m, quote: quote.length > 2000 ? '${quote.substring(0, 2000)}…' : quote);
+    }
+  }
+
+  Future<void> _snipDone(ChatMessage m, Rect? rect) async {
+    setState(() => _snipping = null);
+    if (rect == null) return;
+    final key = _answerKeys[m.id];
+    if (key == null) return;
+    try {
+      final png = await captureRegion(key, rect, MediaQuery.of(context).devicePixelRatio.clamp(1.0, 3.0));
+      if (png == null) return;
+      final img = await store.uploadSnip(png);
+      if (!mounted) return;
+      if (isPhone(context)) {
+        showAskSheet(context, store, m, image: img, preview: png);
+      } else {
+        setState(() => _snips[m.id] = png);
+        store.openAside(m, image: img);
+      }
+    } catch (e) {
+      if (mounted) toast(context, 'Could not use that area: $e', level: 'error');
+    }
+  }
 
   Future<void> _saveToNote(String content, List<Citation> cites) async {
     final title = content.split('\n').first.replaceAll(RegExp(r'[#*\[\]\d]'), '').trim();
@@ -246,23 +375,100 @@ class _ChatPanelState extends State<ChatPanel> {
     for (final m in store.messages) {
       if (prev == null || m.createdAt.difference(prev).inMinutes > 30) items.add(_DateSeparator(m.createdAt));
       prev = m.createdAt;
-      items.add(m.role == 'user' ? _UserBubble(message: m, store: store, key: ValueKey(m.id)) : _answer(m));
+      items.add(m.role == 'user'
+          ? KeyedSubtree(
+              key: _keyFor(_userKeys, m.id),
+              child: _UserBubble(message: m, store: store, key: ValueKey(m.id)),
+            )
+          : _answer(m));
     }
     items.add(const SizedBox(height: 24));
 
+    final qs = _questions;
+    final phone = isPhone(context);
     return LayoutBuilder(
       builder: (context, c) {
         final pad = widget.compact ? 16.0 : ((c.maxWidth - 760) / 2).clamp(32.0, double.infinity);
-        return SelectionArea(
-          child: ListView(
-            controller: _scroll,
-            // Keep nearby answers built: rebuilding rich answers (maths, charts, widgets) as they scroll back
-            // in changes their height mid-scroll, which made the list jump.
-            scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
-            padding: EdgeInsets.symmetric(horizontal: pad),
-            children: items,
+        return Stack(children: [
+          Positioned.fill(
+            child: Listener(
+              // Desktop: after selecting text with the mouse, offer "Ask about this" next to it (like ChatGPT).
+              onPointerUp: phone
+                  ? null
+                  : (e) => WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && _selected.trim().isNotEmpty && _snipping == null) {
+                          setState(() => _askAt = e.localPosition);
+                        }
+                      }),
+              child: SelectionArea(
+                onSelectionChanged: (s) {
+                  _selected = s?.plainText ?? '';
+                  if (_selected.trim().isEmpty && _askAt != null) setState(() => _askAt = null);
+                },
+                contextMenuBuilder: (context, state) => AdaptiveTextSelectionToolbar.buttonItems(
+                  anchors: state.contextMenuAnchors,
+                  buttonItems: [
+                    ...state.contextMenuButtonItems,
+                    if (_selected.trim().isNotEmpty)
+                      ContextMenuButtonItem(
+                        label: 'Ask about this',
+                        onPressed: () {
+                          final at = state.contextMenuAnchors.primaryAnchor;
+                          state.hideToolbar();
+                          _askAboutSelection(at);
+                        },
+                      ),
+                  ],
+                ),
+                child: ListView(
+                  controller: _scroll,
+                  // Keep nearby answers built: rebuilding rich answers (maths, charts, widgets) as they scroll back
+                  // in changes their height mid-scroll, which made the list jump.
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  children: items,
+                ),
+              ),
+            ),
           ),
-        );
+          if (qs.length >= 2)
+            Positioned(
+              right: phone ? 0 : 8,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: PromptRail(
+                  items: [
+                    for (final q in qs)
+                      RailItem(q, () {
+                        final i = store.messages.indexOf(q);
+                        return i + 1 < store.messages.length && store.messages[i + 1].role == 'assistant'
+                            ? store.messages[i + 1]
+                            : null;
+                      }()),
+                  ],
+                  current: _current.clamp(0, qs.length - 1),
+                  phone: phone,
+                  onJump: _jumpTo,
+                ),
+              ),
+            ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: Center(child: JumpToLatest(visible: _showJump && store.messages.isNotEmpty, onPressed: _toLatest)),
+          ),
+          if (_askAt != null)
+            Positioned(
+              left: (_askAt!.dx - 60).clamp(8.0, (c.maxWidth - 160).clamp(8.0, double.infinity)),
+              top: (_askAt!.dy + 14).clamp(0.0, (c.maxHeight - 44).clamp(0.0, double.infinity)),
+              child: AskChip(onPressed: () {
+                final box = context.findRenderObject() as RenderBox?;
+                _askAboutSelection(box?.localToGlobal(_askAt!) ?? _askAt!);
+              }),
+            ),
+        ]);
       },
     );
   }
@@ -277,7 +483,14 @@ class _ChatPanelState extends State<ChatPanel> {
         children: [
           if (m.steps.isNotEmpty || m.thinking.isNotEmpty || thinkingNow)
             _ThoughtProcess(message: m, active: thinkingNow),
-          if (m.content.isNotEmpty) RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+          if (m.content.isNotEmpty)
+            Stack(children: [
+              RepaintBoundary(
+                key: _keyFor(_answerKeys, m.id),
+                child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+              ),
+              if (_snipping == m.id) Positioned.fill(child: SnipOverlay(onDone: (r) => _snipDone(m, r))),
+            ]),
           if (m.streaming && m.content.isNotEmpty) const _Cursor(),
           if (m.error != null)
             Container(
@@ -298,7 +511,19 @@ class _ChatPanelState extends State<ChatPanel> {
               ),
             ),
           if (!m.streaming && m.content.isNotEmpty)
-            _Actions(onSave: () => _saveToNote(m.content, m.citations), copyText: m.content),
+            _Actions(
+              onSave: () => _saveToNote(m.content, m.citations),
+              copyText: m.content,
+              onSnip: () => setState(() => _snipping = _snipping == m.id ? null : m.id),
+            ),
+          if (store.asides[m.id]?.open == true && !isPhone(context))
+            AsidePanel(
+              key: ValueKey('aside-${m.id}'),
+              aside: store.asides[m.id]!,
+              preview: _snips[m.id],
+              onCitation: _openCitation,
+              onClose: () => store.closeAside(m.id),
+            ),
         ],
       ),
     );
@@ -572,18 +797,25 @@ class _ThoughtProcessState extends State<_ThoughtProcess> {
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
-                                  child: Text.rich(
-                                    TextSpan(
-                                      children: [
-                                        TextSpan(
-                                          text: s.label,
-                                          style: TextStyle(fontWeight: FontWeight.w600, color: v.textStrong),
-                                        ),
-                                        if (s.detail.isNotEmpty) TextSpan(text: '  ${s.detail}'),
-                                      ],
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: s.label,
+                                            style: TextStyle(fontWeight: FontWeight.w600, color: v.textStrong),
+                                          ),
+                                          if (s.detail.isNotEmpty) TextSpan(text: '  ${s.detail}'),
+                                        ],
+                                      ),
+                                      style: vText(13, 18, color: v.textMuted),
                                     ),
-                                    style: vText(13, 18, color: v.textMuted),
-                                  ),
+                                    if (s.note != null && s.note!.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(s.note!, style: vText(13, 18, color: v.textMuted)),
+                                      ),
+                                  ]),
                                 ),
                               ],
                             ),
@@ -593,7 +825,12 @@ class _ThoughtProcessState extends State<_ThoughtProcess> {
                             constraints: const BoxConstraints(maxHeight: 320),
                             child: SingleChildScrollView(
                               reverse: widget.active,
-                              child: Text(m.thinking.trim(), style: vText(13, 20, color: v.textMuted)),
+                              child: VMarkdown(
+                                data: tidyThinking(m.thinking),
+                                fontSize: 13,
+                                lineHeight: 20,
+                                color: v.textMuted,
+                              ),
                             ),
                           ),
                       ],
@@ -605,6 +842,12 @@ class _ThoughtProcessState extends State<_ThoughtProcess> {
     );
   }
 }
+
+/// Reasoning summaries arrive as "**Heading**" + text parts glued together ("…organised!**Planning**");
+/// give each heading its own paragraph so it renders as one.
+String tidyThinking(String s) => s
+    .trim()
+    .replaceAllMapped(RegExp(r'([^\n])\*\*([^*\n]{2,90})\*\*(\s*\n)'), (m) => '${m[1]}\n\n**${m[2]}**${m[3]}');
 
 class _Cursor extends StatefulWidget {
   const _Cursor();
@@ -669,7 +912,8 @@ class _SuggestionCard extends StatelessWidget {
 class _Actions extends StatelessWidget {
   final VoidCallback onSave;
   final String copyText;
-  const _Actions({required this.onSave, required this.copyText});
+  final VoidCallback? onSnip; // box part of the answer (maths, a visual) and ask about it
+  const _Actions({required this.onSave, required this.copyText, this.onSnip});
 
   @override
   Widget build(BuildContext context) {
@@ -697,6 +941,14 @@ class _Actions extends StatelessWidget {
             },
             icon: const Icon(Icons.copy_rounded),
           ),
+          if (onSnip != null)
+            IconButton(
+              tooltip: 'Ask about part of this answer (drag a box over it)',
+              iconSize: 18,
+              color: v.iconMuted,
+              onPressed: onSnip,
+              icon: const Icon(Icons.highlight_alt_rounded),
+            ),
         ],
       ),
     );
@@ -960,45 +1212,6 @@ Future<void> showEffortSheet(BuildContext context, NotebookStore store) => showV
 
 String _effortLabel(String? e) => e == null ? 'Auto' : _effortNames[_effortLevels.indexOf(e)];
 
-/// Composer chip that opens a thinking-effort slider (Off → Max) with an "Auto" switch for the model default.
-class _EffortControl extends StatelessWidget {
-  final NotebookStore store;
-  const _EffortControl({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final v = context.v;
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 8),
-      style: MenuStyle(shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
-      menuChildren: [_EffortSlider(store: store)],
-      builder: (context, controller, _) => Tooltip(
-        message: 'Thinking effort',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: () => controller.isOpen ? controller.close() : controller.open(),
-          child: Container(
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: v.outline),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.psychology_outlined, size: 16, color: v.iconMuted),
-                const SizedBox(width: 4),
-                Text(_effortLabel(store.reasoningEffort), style: vText(12, 16, color: v.textMuted)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _EffortSlider extends StatelessWidget {
   final NotebookStore store;
   const _EffortSlider({required this.store});
@@ -1113,105 +1326,42 @@ class _QueryBox extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final v = context.v;
-    final responding = store.responding;
-    final n = store.selectedSources.length;
-    if (isPhone(context)) return _phone(context);
-    return LayoutBuilder(
-      builder: (context, c) {
-        final pad = c.maxWidth > 700 ? ((c.maxWidth - 760) / 2).clamp(24.0, double.infinity) : 12.0;
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: pad),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.only(left: 8, right: 10, top: 6, bottom: 6),
-            decoration: BoxDecoration(
-              color: v.tonal,
-              borderRadius: BorderRadius.circular(store.pending.isEmpty ? 32 : 24),
-              border: Border.all(color: v.outline),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: PendingAttachmentStrip(store: store),
-                ),
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'Attach images or video (or paste / drop them)',
-                      onPressed: enabled && !responding ? () => pickChatAttachments(context, store) : null,
-                      icon: Icon(Icons.add_photo_alternate_outlined, size: 22, color: v.iconMuted),
-                    ),
-                    Expanded(
-                      child: Focus(
-                        // Ctrl/Cmd+V with an image or files on the clipboard attaches them; text paste still works.
-                        onKeyEvent: (_, e) {
-                          final mod =
-                              HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
-                          if (e is KeyDownEvent && mod && e.logicalKey == LogicalKeyboardKey.keyV) {
-                            pasteChatAttachments(context, store);
-                          }
-                          return KeyEventResult.ignored;
-                        },
-                        child: TextField(
-                          controller: controller,
-                          focusNode: focus,
-                          enabled: enabled && !responding,
-                          minLines: 1,
-                          maxLines: 6,
-                          style: vText(16, 24, color: v.textStrong),
-                          decoration: InputDecoration(
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            disabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            hintText: responding
-                                ? 'Responding...'
-                                : enabled
-                                ? 'Ask a question or create something'
-                                : 'Upload a source to get started',
-                          ),
-                        ),
-                      ),
-                    ),
-                    _EffortControl(store: store),
-                    const SizedBox(width: 8),
-                    Text('$n source${n == 1 ? '' : 's'}', style: vText(12, 16, color: v.textMuted)),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: IconButton.filled(
-                        style: IconButton.styleFrom(backgroundColor: v.primary, foregroundColor: Colors.white),
-                        onPressed: !enabled || (!responding && store.attachmentsUploading)
-                            ? null
-                            : (responding ? store.stop : () => onSend()),
-                        icon: Icon(responding ? Icons.stop_rounded : Icons.arrow_upward_rounded, size: 20),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => _twoRows(context);
 }
 
 extension on _QueryBox {
-  /// Phones: the text gets the whole first row and grows; the tools sit on a second row underneath
-  /// (+ · effort ……… mic · send), as in other chat apps.
-  Widget _phone(BuildContext context) {
+  /// The text gets the whole first row and grows; the tools sit on a second row underneath
+  /// (+ · effort ……… mic · send), as in other chat apps. Phones and desktop alike (1.3.0).
+  Widget _twoRows(BuildContext context) {
     final v = context.v;
     final responding = store.responding;
     final canSend = enabled && !(!responding && store.attachmentsUploading);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+    final phone = isPhone(context);
+    final field = TextField(
+      controller: controller,
+      focusNode: focus,
+      enabled: enabled && !responding,
+      minLines: 1,
+      maxLines: phone ? 8 : 10,
+      textCapitalization: TextCapitalization.sentences,
+      style: vText(phone ? 17 : 16, 24, color: v.textStrong),
+      decoration: InputDecoration(
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        hintText: responding
+            ? 'Responding…'
+            : (enabled ? (phone ? 'Ask anything' : 'Ask a question or create something') : 'Add a source to get started'),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        final pad = phone ? 8.0 : (c.maxWidth > 700 ? ((c.maxWidth - 760) / 2).clamp(24.0, double.infinity) : 12.0);
+        return Padding(
+      padding: EdgeInsets.symmetric(horizontal: pad),
       child: Container(
         padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
         decoration: BoxDecoration(
@@ -1223,37 +1373,36 @@ extension on _QueryBox {
           Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 0), child: PendingAttachmentStrip(store: store)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: TextField(
-              controller: controller,
-              focusNode: focus,
-              enabled: enabled && !responding,
-              minLines: 1,
-              maxLines: 8,
-              textCapitalization: TextCapitalization.sentences,
-              style: vText(17, 24, color: v.textStrong),
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                hintText: responding ? 'Responding…' : (enabled ? 'Ask anything' : 'Add a source to get started'),
-              ),
-            ),
+            child: phone
+                ? field
+                : Focus(
+                    // Ctrl/Cmd+V with an image or files on the clipboard attaches them; text paste still works.
+                    onKeyEvent: (_, e) {
+                      final mod = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+                      if (e is KeyDownEvent && mod && e.logicalKey == LogicalKeyboardKey.keyV) {
+                        pasteChatAttachments(context, store);
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    child: field,
+                  ),
           ),
           Row(children: [
             _RoundTool(
-              tooltip: 'Add photos or files',
+              tooltip: phone ? 'Add photos or files' : 'Attach images or video (or paste / drop them)',
               icon: Icons.add_rounded,
-              onPressed: enabled && !responding ? () => showAttachSheet(context, store) : null,
+              onPressed: enabled && !responding
+                  ? () => phone ? showAttachSheet(context, store) : pickChatAttachments(context, store)
+                  : null,
             ),
             const SizedBox(width: 6),
-            _ToolChip(
-              icon: Icons.psychology_outlined,
-              label: _effortLabel(store.reasoningEffort),
-              onPressed: () => showEffortSheet(context, store),
-            ),
+            phone
+                ? _ToolChip(
+                    icon: Icons.psychology_outlined,
+                    label: _effortLabel(store.reasoningEffort),
+                    onPressed: () => showEffortSheet(context, store),
+                  )
+                : _EffortMenu(store: store),
             const Spacer(),
             _MicButton(controller: controller, enabled: enabled && !responding),
             const SizedBox(width: 6),
@@ -1275,7 +1424,27 @@ extension on _QueryBox {
         ]),
       ),
     );
+      },
+    );
   }
+}
+
+/// Desktop: the effort chip in the composer's tool row opens the slider menu.
+class _EffortMenu extends StatelessWidget {
+  final NotebookStore store;
+  const _EffortMenu({required this.store});
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    alignmentOffset: const Offset(0, 8),
+    style: MenuStyle(shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
+    menuChildren: [_EffortSlider(store: store)],
+    builder: (context, controller, _) => _ToolChip(
+      icon: Icons.psychology_outlined,
+      label: _effortLabel(store.reasoningEffort),
+      onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+    ),
+  );
 }
 
 class _RoundTool extends StatelessWidget {
