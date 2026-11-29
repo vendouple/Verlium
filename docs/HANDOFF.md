@@ -145,6 +145,7 @@ Planner (step 1) is built on both sides. It has not yet run against the real dat
 | Server self-update | `GET/POST /api/system/update` + `infra/verlium-update.path`/`.service`: the app prompts, the VPS pulls from GitHub and restarts |
 | App builds | `.github/workflows/build-apps.yml` publishes APK + Windows installer as a release on each app change; `tests.yml` runs both test suites |
 | App updates | `app/lib/state/updates.dart`: checks the latest release; Windows installs silently, Android opens the APK |
+| Phase 2: chat style | Done in code (see `docs/CHAT_STYLE_PLAN.md` "Status"): prompt, text layout, native `matrix`/`compare`/`flow` visuals, the widget kit, the `check_maths` tool. Not yet tried against a real model |
 
 Not done for the planner: an end-to-end run against Oracle, Android "share to Verlium" into the capture
 inbox (step 3), and reminders (step 3).
@@ -179,11 +180,13 @@ inbox (step 3), and reminders (step 3).
 1. Deploy to the VPS (`docs/SETUP.md` §4) and try the planner end to end: capture from a real brief, a
    syllabus PDF and a screenshot; add the Lexue calendar export link if the site offers it.
 2. Step 2, chat actions, then step 3 (tray, ntfy notifications, Android share into capture).
-3. Phase 2: the chat redesign in `docs/CHAT_STYLE_PLAN.md`.
+3. Phase 2 follow-ups in `docs/CHAT_STYLE_PLAN.md` "Still to do": ask Verlium the three reference questions
+   on the VPS and compare with ChatGPT, then tune the prompt.
 
 ## Implementation notes for later steps
 
-- **Chat actions (2)**: the chat has no tool calling today (`server/verlium/routers/chat.py`, `rag.py`). Add
+- **Chat actions (2)**: tool calling now exists for `check_maths` (`mathcheck.py`, the tool rounds in
+  `routers/chat.py`); add the planner tools the same way. Before that, the chat had no tool calling (`server/verlium/routers/chat.py`, `rag.py`). Add
   tools for adding a task or event, adding a source, saving a note and reading the planner. Reading needs
   no approval; every change does, with a per-tool "always allow" setting. Models without tool calling fall
   back to a structured block the app renders as the same card, the way charts already work.

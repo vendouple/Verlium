@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import attachments, blobs, db, memory, rag, worker
+from .. import attachments, blobs, db, mathcheck, memory, rag, worker
 from ..providers import ProviderError, require_role
 from .notebooks import get_or_404
 
@@ -226,23 +226,37 @@ async def ask(nid: str, body: AskIn):
         except Exception as e:
             yield sse("error", {"message": (str(e) or type(e).__name__)[:500]})
             return
-        for attempt in (0, 1):
+        # The model may call check_maths (mathcheck.TOOL) before answering: run the checks, give it the results
+        # and let it continue, up to MAX_TOOL_ROUNDS times. Models or gateways that reject tools get a plain retry.
+        use_tools = cfg.params.get("tools") is not False and cfg.model_id not in mathcheck.NO_TOOLS
+        extra: list[dict] = []
+        rounds, retried_images = 0, False
+        while True:
             messages = rag.build_messages(cfg, nb["chat_config"], hist, question, chunks, personal,
-                                          images=images, attachment_text=att_text)
+                                          images=images, attachment_text=att_text) + extra
+            round_start, calls = len(text_parts), None
             try:
                 async for kind, chunk in cfg.client().chat_stream(
                         cfg.model_id, messages, temperature=cfg.params.get("temperature"),
-                        max_tokens=cfg.params.get("max_tokens"), reasoning_effort=effort):
-                    if kind == "thinking":
+                        max_tokens=cfg.params.get("max_tokens"), reasoning_effort=effort,
+                        tools=[mathcheck.TOOL] if use_tools else None):
+                    if kind == "tool_calls":
+                        calls = chunk
+                    elif kind == "thinking":
                         think_parts.append(chunk)
                         yield sse("thinking", {"text": chunk})
                     else:
                         text_parts.append(chunk)
                         yield sse("delta", {"text": chunk})
-                break
             except Exception as e:  # provider/network error mid-stream
+                if (use_tools and not text_parts and not extra and isinstance(e, ProviderError)
+                        and e.status in (400, 404, 422)):
+                    use_tools = False  # this model or gateway doesn't take tools
+                    mathcheck.NO_TOOLS.add(cfg.model_id)
+                    continue
                 # A text-only model rejecting the images: let the Vision model describe them, then ask again.
-                if attempt == 0 and images and not text_parts and isinstance(e, ProviderError) and e.status == 400:
+                if not retried_images and images and not text_parts and isinstance(e, ProviderError) and e.status == 400:
+                    retried_images = True
                     try:
                         images, att_text, att_steps = await attachments.build_input(cfg, atts, force_describe=True)
                     except Exception as e2:
@@ -254,6 +268,28 @@ async def ask(nid: str, body: AskIn):
                     continue
                 yield sse("error", {"message": (str(e) or type(e).__name__)[:500]})
                 return
+            if not calls:
+                break
+            if rounds >= mathcheck.MAX_TOOL_ROUNDS:
+                use_tools = False  # enough checking: make it answer
+                continue
+            rounds += 1
+            # Text written before a tool call ("Let me check…") isn't part of the answer.
+            said = "".join(text_parts[round_start:])
+            del text_parts[round_start:]
+            yield sse("replace", {"text": "".join(text_parts)})
+            calls = [{**c, "id": c["id"] or f"call_{rounds}_{i}"} for i, c in enumerate(calls)]
+            extra.append({"role": "assistant", "content": said or None, "tool_calls": [
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                for c in calls]})
+            for c in calls:
+                if c["name"] == "check_maths":
+                    result, st = await mathcheck.run_checks(c["arguments"])
+                    steps.append(st)
+                    yield sse("step", st)
+                else:
+                    result = f"Unknown tool {c['name']!r}."
+                extra.append({"role": "tool", "tool_call_id": c["id"], "content": result})
         text, cites = rag.finalize_citations("".join(text_parts).strip(), chunks)
         thinking = "".join(think_parts).strip() or None
         mid = db.new_id()

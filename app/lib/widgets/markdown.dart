@@ -8,6 +8,9 @@ import '../api/models.dart';
 import '../theme.dart';
 
 /// Markdown with inline citation chips: "[3]" in the text becomes a 22×22 circle (UI-SPEC §3.4).
+///
+/// Chat answers follow ChatGPT's measured layout (docs/CHAT_STYLE_PLAN.md): body 16/26, headings only a step
+/// above body and set apart by weight and space, borderless tables with row hairlines, single line breaks kept.
 class VMarkdown extends StatelessWidget {
   final String data;
   final List<Citation> citations;
@@ -18,8 +21,8 @@ class VMarkdown extends StatelessWidget {
     required this.data,
     this.citations = const [],
     this.onCitation,
-    this.fontSize = 17,
-    this.lineHeight = 24,
+    this.fontSize = 16,
+    this.lineHeight = 26,
   });
 
   @override
@@ -27,9 +30,11 @@ class VMarkdown extends StatelessWidget {
     final v = context.v;
     final body = vText(fontSize, lineHeight, color: v.text);
     final byN = {for (final c in citations) c.n: c};
+    final cell = vText(fontSize - 2, lineHeight - 6, color: v.text);
     return MarkdownBody(
       data: data,
       selectable: false,
+      softLineBreak: true,
       extensionSet: md.ExtensionSet.gitHubFlavored,
       inlineSyntaxes: [_MathSyntax(), _CiteSyntax()],
       builders: {'cite': _CiteBuilder(byN, onCitation), 'math': _MathBuilder(fontSize, v.textTitle)},
@@ -38,17 +43,41 @@ class VMarkdown extends StatelessWidget {
       },
       styleSheet: MarkdownStyleSheet(
         p: body,
+        pPadding: EdgeInsets.zero,
+        blockSpacing: 10,
         strong: TextStyle(fontWeight: FontWeight.w600, color: v.textStrong),
+        em: const TextStyle(fontStyle: FontStyle.italic),
         listBullet: body,
-        h1: vText(fontSize + 7, lineHeight + 8, color: v.textTitle),
-        h2: vText(fontSize + 4, lineHeight + 4, color: v.textTitle),
-        h3: vText(fontSize + 1, lineHeight, weight: FontWeight.w600, color: v.textTitle),
+        listIndent: 26,
+        h1: vText(fontSize + 4, lineHeight + 2, weight: FontWeight.w600, color: v.textTitle),
+        h1Padding: const EdgeInsets.only(top: 20, bottom: 2),
+        h2: vText(fontSize + 2, lineHeight, weight: FontWeight.w600, color: v.textTitle),
+        h2Padding: const EdgeInsets.only(top: 16, bottom: 2),
+        h3: vText(fontSize, lineHeight - 2, weight: FontWeight.w600, color: v.textTitle),
+        h3Padding: const EdgeInsets.only(top: 18),
+        h4: vText(fontSize, lineHeight - 2, weight: FontWeight.w600, color: v.textStrong),
+        h4Padding: const EdgeInsets.only(top: 12),
         a: TextStyle(color: v.link),
         code: TextStyle(fontFamily: 'Consolas', fontSize: fontSize - 2, backgroundColor: v.tonal),
-        codeblockDecoration: BoxDecoration(color: v.tonal, borderRadius: BorderRadius.circular(12)),
+        codeblockPadding: const EdgeInsets.all(14),
+        codeblockDecoration: BoxDecoration(
+          color: v.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: v.cardBorder),
+        ),
+        blockquote: body.copyWith(color: v.textStrong),
+        blockquotePadding: const EdgeInsets.fromLTRB(14, 2, 0, 2),
         blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: v.divider, width: 3))),
-        tableBorder: TableBorder.all(color: v.divider),
-        pPadding: const EdgeInsets.only(bottom: 8),
+        tableHead: cell.copyWith(fontWeight: FontWeight.w600, color: v.textStrong),
+        tableBody: cell,
+        tableHeadAlign: TextAlign.left,
+        tableBorder: TableBorder(horizontalInside: BorderSide(color: v.hairline)),
+        tableColumnWidth: const IntrinsicColumnWidth(),
+        tableCellsPadding: const EdgeInsets.fromLTRB(0, 8, 20, 8),
+        tableHeadCellsPadding: const EdgeInsets.fromLTRB(0, 8, 20, 8),
+        tablePadding: const EdgeInsets.symmetric(vertical: 4),
+        tableVerticalAlignment: TableCellVerticalAlignment.middle,
+        horizontalRuleDecoration: BoxDecoration(border: Border(top: BorderSide(color: v.hairline))),
       ),
     );
   }
@@ -85,7 +114,7 @@ class _MathBuilder extends MarkdownElementBuilder {
       child: Math.tex(
         tex,
         mathStyle: MathStyle.text,
-        textStyle: TextStyle(fontSize: fontSize * 1.05, color: color),
+        textStyle: TextStyle(fontSize: fontSize * 1.06, color: color),
         onErrorFallback: (_) => Text('\$$tex\$', style: TextStyle(fontSize: fontSize, color: color)),
       ),
     ));

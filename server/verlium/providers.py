@@ -210,7 +210,8 @@ class OpenAICompat:
     @staticmethod
     def _chat_body(model: str, messages: list[dict], params: dict[str, Any], stream: bool) -> dict[str, Any]:
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": stream}
-        for k in ("temperature", "top_p", "max_tokens", "response_format", "reasoning_effort", "seed"):
+        for k in ("temperature", "top_p", "max_tokens", "response_format", "reasoning_effort", "seed", "tools",
+                  "tool_choice"):
             if params.get(k) is not None:
                 body[k] = params[k]
         return body
@@ -244,8 +245,10 @@ class OpenAICompat:
 
     async def chat_stream(self, model: str, messages: list[dict], **params: Any) -> AsyncIterator[tuple[str, str]]:
         """Yields ("thinking" | "text", chunk). Reasoning arrives as `reasoning_content` (DeepSeek/vLLM),
-        `reasoning` (OpenRouter-style gateways) or inline <think>…</think> tags (Qwen/DeepSeek R1 raw)."""
+        `reasoning` (OpenRouter-style gateways) or inline <think>…</think> tags (Qwen/DeepSeek R1 raw).
+        With `tools`, a final ("tool_calls", [{"id", "name", "arguments"}]) when the model called any."""
         splitter = ThinkSplitter()
+        calls: dict[int, dict[str, str]] = {}
         async with self._client() as c:
             async with c.stream("POST", f"{self.base}/chat/completions", headers=self._headers(),
                                 json=self._chat_body(model, messages, params, True)) as r:
@@ -270,8 +273,16 @@ class OpenAICompat:
                         if delta.get("content"):
                             for part in splitter.feed(delta["content"]):
                                 yield part
+                        for tc in delta.get("tool_calls") or []:  # streamed in pieces, keyed by index
+                            c = calls.setdefault(int(tc.get("index", len(calls))), {"id": "", "name": "", "arguments": ""})
+                            c["id"] = tc.get("id") or c["id"]
+                            fn = tc.get("function") or {}
+                            c["name"] += fn.get("name") or ""
+                            c["arguments"] += fn.get("arguments") or ""
         for part in splitter.flush():
             yield part
+        if calls:
+            yield "tool_calls", [calls[i] for i in sorted(calls)]  # type: ignore[misc]
 
     # ---- embeddings ------------------------------------------------------
     async def embed(self, model: str, texts: list[str], dimensions: int | None = None) -> list[list[float]]:

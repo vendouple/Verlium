@@ -560,7 +560,7 @@ class _ThoughtProcessState extends State<_ThoughtProcess> with SingleTickerProvi
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Icon(
-                                  s.type == 'memory' ? Icons.person_outline : Icons.search_rounded,
+                                  switch (s.type) { 'memory' => Icons.person_outline, 'check' => Icons.calculate_outlined, _ => Icons.search_rounded },
                                   size: 16,
                                   color: v.iconMuted,
                                 ),

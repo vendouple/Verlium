@@ -115,3 +115,23 @@ step 2, chat actions). Keep tight memory and time limits on the 1 GB VPS.
 - Golden tests for the three reference answers (LU, projectile, Chinese).
 - Ask Verlium the same three questions and compare side by side with the screenshots.
 - A small output check that flags maths in bullets, ⟹ chains and a missing boxed final answer.
+
+## Status (2026-11-29)
+
+| Step | State |
+| --- | --- |
+| A. Prompt | Done: `STYLE`, `MATHS` (with a pacing example), `VISUALS` and `WIDGET_KIT` in `server/verlium/rag.py` |
+| B. Text layout | Done: `markdown.dart` and `rich_content.dart` follow the measured table: 16/26 body, 20/18/16 headings, display maths 1.21× with room around it, borderless tables, `---` dividers, single line breaks kept |
+| C. Static visuals | Done, drawn natively in `app/lib/widgets/answer_visuals.dart`: ```` ```matrix ```` (tinted cells, brackets, row notes, legend), ```` ```compare ```` (equal-height cards side by side, stacked on phones), ```` ```flow ```` |
+| C. Interactive kit | Done: `app/lib/widgets/widget_kit.dart` gives widgets `V.plot`, `V.slider`, `V.choice`, `V.stats`, `V.formula`, `V.caption`, `V.legend`, `V.play` (real-time loop with a hold at the end, like ChatGPT's projectile), `V.stepper`, `V.quiz`. Styled from `docs/ui/chat-style-refs/INTERACTIVE_NOTES.md`. Webviews load only when scrolled near the screen; the card header shows the widget's status ("Step 2 of 4", "1/5 answered") |
+| D. Maths check | Done: `server/verlium/mathcheck.py`, a `check_maths` tool (SymPy) the chat model can call up to 3 times per answer. Expressions are validated, every name becomes a symbol or an allowed function, and it runs in a separate process with CPU, memory and time limits. Models that reject tools are retried without them. Shown in the answer's steps as "Checked the maths" |
+| E. Comparison | Partly: `server/verlium/style_check.py` flags maths in bullets, chained steps and a missing boxed answer; `app/test/chat_style_test.dart` lays out a sample LU answer at desktop and phone widths and, with `VERLIUM_SHOTS=1 flutter test test/chat_style_test.dart --update-goldens`, saves screenshots to `app/test/shots/` (not committed) |
+
+### Still to do
+
+- Ask Verlium the LU, projectile and Chinese questions once the server is on the VPS, compare with the
+  screenshots in `docs/ui/chat-style-refs/`, and tune the prompt (smaller models may need fewer rules).
+- Check which configured chat models accept tools; `NO_TOOLS` remembers the ones that don't until restart.
+- A light-theme pass of ChatGPT's interactive blocks and a short video of the projectile animation would
+  help refine the kit.
+

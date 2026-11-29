@@ -7,6 +7,11 @@ class VTokens extends ThemeExtension<VTokens> {
   final Color primary, primaryTonal, onPrimaryTonal, link, sourceGuide, unreadDot, success, error, scrim;
   final Color citationBg, citationText;
 
+  /// Chat answers (docs/CHAT_STYLE_PLAN.md): cards one step lighter than the chat, hairlines for table rows,
+  /// and the tints used by native visuals (green / blue / red / amber, each a text colour and a cell fill).
+  final Color card, cardBorder, hairline;
+  final Color green, greenFill, blue, blueFill, red, redFill, amber, amberFill, greyFill;
+
   const VTokens({
     required this.bg,
     required this.panel,
@@ -29,6 +34,18 @@ class VTokens extends ThemeExtension<VTokens> {
     required this.scrim,
     required this.citationBg,
     required this.citationText,
+    required this.card,
+    required this.cardBorder,
+    required this.hairline,
+    required this.green,
+    required this.greenFill,
+    required this.blue,
+    required this.blueFill,
+    required this.red,
+    required this.redFill,
+    required this.amber,
+    required this.amberFill,
+    required this.greyFill,
   });
 
   static const dark = VTokens(
@@ -53,6 +70,18 @@ class VTokens extends ThemeExtension<VTokens> {
     scrim: Color(0x99000000),
     citationBg: Color(0xFF171717),
     citationText: Color(0xFFABABAB),
+    card: Color(0xFF2A2A2A),
+    cardBorder: Color(0x26FFFFFF),
+    hairline: Color(0x1AFFFFFF),
+    green: Color(0xFF34C26B),
+    greenFill: Color(0xFF233A2B),
+    blue: Color(0xFF6E8BFF),
+    blueFill: Color(0xFF263052),
+    red: Color(0xFFFF7A70),
+    redFill: Color(0xFF452624),
+    amber: Color(0xFFF6B74A),
+    amberFill: Color(0xFF433520),
+    greyFill: Color(0xFF303030),
   );
 
   static const light = VTokens(
@@ -77,6 +106,18 @@ class VTokens extends ThemeExtension<VTokens> {
     scrim: Color(0x52000000),
     citationBg: Color(0xFFF2F0F0),
     citationText: Color(0xFF5E5E5E),
+    card: Color(0xFFF7F7F8),
+    cardBorder: Color(0x1A000000),
+    hairline: Color(0x14000000),
+    green: Color(0xFF13804A),
+    greenFill: Color(0xFFDDF2E4),
+    blue: Color(0xFF2F4BE0),
+    blueFill: Color(0xFFE1E7FF),
+    red: Color(0xFFC62E24),
+    redFill: Color(0xFFFBE1DE),
+    amber: Color(0xFF9A5B00),
+    amberFill: Color(0xFFFCEBCB),
+    greyFill: Color(0xFFECECEC),
   );
 
   @override

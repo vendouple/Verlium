@@ -30,3 +30,8 @@ data_server.log
 # Server self-update request flag (written by the API on the VPS)
 .update-request
 server/data_server.*.log
+# Local answer screenshots (app/test/chat_style_test.dart with VERLIUM_SHOTS=1)
+app/test/shots/
+# Captured ChatGPT component markup: reference for local use only
+docs/ui/chat-style-refs/interactive/*.html
+docs/ui/chat-style-refs/interactive/*.svg

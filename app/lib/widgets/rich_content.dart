@@ -3,6 +3,7 @@ import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../api/models.dart';
 import '../theme.dart';
+import 'answer_visuals.dart';
 import 'chart_view.dart';
 import 'html_widget_view.dart';
 import 'markdown.dart';
@@ -31,13 +32,23 @@ class WidgetSeg extends Segment {
   WidgetSeg(this.html);
 }
 
+/// A native static visual: ```matrix, ```compare or ```flow with a JSON body.
+class VisualSeg extends Segment {
+  final String lang, json;
+  VisualSeg(this.lang, this.json);
+}
+
+/// A `---` rule between sections, given more room than markdown's own.
+class DividerSeg extends Segment {}
+
 class PendingSeg extends Segment {
   final String kind;
   final int chars;
   PendingSeg(this.kind, this.chars);
 }
 
-const _visualLangs = {'chart', 'widget', 'html', 'svg', 'math', 'latex', 'tex'};
+const _nativeLangs = {'matrix', 'compare', 'flow'};
+const _visualLangs = {'chart', 'widget', 'html', 'svg', 'math', 'latex', 'tex', ..._nativeLangs};
 
 // ```lang ... ```   |   $$ ... $$   |   \[ ... \]
 final _blockRe = RegExp(r'```([\w-]*)[^\n]*\n([\s\S]*?)(?:```|$)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]');
@@ -46,7 +57,19 @@ List<Segment> splitSegments(String text) {
   final out = <Segment>[];
   var pos = 0;
   void addText(String t) {
-    if (t.trim().isNotEmpty) out.add(TextSeg(t));
+    // A line that is only --- / *** / ___ is a section divider. Split there so it can't turn the line above it
+    // into a setext heading, and so it gets ChatGPT's wider spacing.
+    // Lines inside ordinary code fences (YAML front matter, diffs) are left alone.
+    var start = 0;
+    for (final m in RegExp(r'^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$', multiLine: true).allMatches(t)) {
+      if ('```'.allMatches(t.substring(0, m.start)).length.isOdd) continue;
+      final p = t.substring(start, m.start);
+      if (p.trim().isNotEmpty) out.add(TextSeg(p));
+      out.add(DividerSeg());
+      start = m.end;
+    }
+    final rest = t.substring(start);
+    if (rest.trim().isNotEmpty) out.add(TextSeg(rest));
   }
 
   for (final m in _blockRe.allMatches(text)) {
@@ -60,6 +83,8 @@ List<Segment> splitSegments(String text) {
       final closed = full.trimRight().endsWith('```') && full.length > 6 + lang.length;
       if (!closed) {
         out.add(PendingSeg(lang, body.length));
+      } else if (_nativeLangs.contains(lang)) {
+        out.add(VisualSeg(lang, body));
       } else if (lang == 'chart') {
         out.add(ChartSeg(body));
       } else if (lang == 'math' || lang == 'latex' || lang == 'tex') {
@@ -99,8 +124,8 @@ class RichContent extends StatelessWidget {
     required this.data,
     this.citations = const [],
     this.onCitation,
-    this.fontSize = 17,
-    this.lineHeight = 24,
+    this.fontSize = 16,
+    this.lineHeight = 26,
   });
 
   @override
@@ -114,7 +139,16 @@ class RichContent extends StatelessWidget {
         switch (s) {
           TextSeg(:final text) => VMarkdown(
               data: text, citations: citations, onCitation: onCitation, fontSize: fontSize, lineHeight: lineHeight),
-          MathSeg(:final tex) => DisplayMath(tex: tex, fontSize: fontSize + 2),
+          MathSeg(:final tex) => DisplayMath(tex: tex, fontSize: fontSize),
+          VisualSeg(:final lang, :final json) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: nativeVisual(lang, json) ??
+                  VMarkdown(data: '```$lang\n$json\n```', fontSize: fontSize, lineHeight: lineHeight),
+            ),
+          DividerSeg() => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Divider(height: 1, thickness: 1, color: context.v.hairline),
+            ),
           ChartSeg(:final json) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: ChartView(key: ValueKey('chart$i${json.hashCode}'), spec: json),
@@ -132,15 +166,15 @@ class RichContent extends StatelessWidget {
 class DisplayMath extends StatelessWidget {
   final String tex;
   final double fontSize;
-  const DisplayMath({super.key, required this.tex, this.fontSize = 19});
+  const DisplayMath({super.key, required this.tex, this.fontSize = 16});
 
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    // ChatGPT-style display maths: centred, a size up from body text, bright, with room above and below so
+    // ChatGPT-style display maths: centred, ~1.21× body text, bright, with room above and below so
     // worked steps stand apart from the prose. Wide equations scroll sideways instead of overflowing.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(vertical: 22),
       child: LayoutBuilder(
         builder: (context, c) => SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -150,7 +184,7 @@ class DisplayMath extends StatelessWidget {
               child: Math.tex(
                 tex,
                 mathStyle: MathStyle.display,
-                textStyle: TextStyle(fontSize: fontSize * 1.18, color: v.textTitle),
+                textStyle: TextStyle(fontSize: fontSize * 1.21, color: v.textTitle),
                 onErrorFallback: (e) => Text('\$\$$tex\$\$',
                     style: TextStyle(fontFamily: 'Consolas', fontSize: fontSize - 4, color: v.textMuted)),
               ),
@@ -169,7 +203,7 @@ class _Pending extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    final what = switch (seg.kind) { 'chart' => 'Drawing chart', 'math' || 'latex' || 'tex' => 'Writing maths', _ => 'Building interactive visual' };
+    final what = switch (seg.kind) { 'chart' => 'Drawing chart', 'matrix' || 'compare' || 'flow' => 'Drawing diagram', 'math' || 'latex' || 'tex' => 'Writing maths', _ => 'Building interactive visual' };
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
       height: 120,

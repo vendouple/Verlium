@@ -117,17 +117,86 @@ GOALS = {
 }
 LENGTHS = {"default": "", "longer": "Give detailed, thorough answers.", "shorter": "Keep answers short and concise."}
 
-# Rendered by the app: KaTeX-style math, native charts, and sandboxed interactive HTML widgets.
-VISUALS = r"""You can show maths and visuals; the app renders them inline. Use them when they genuinely help (maths, data, processes, "show me", "graph", "visualise") — not for every answer.
-- Math: LaTeX with $...$ inline and $$...$$ on its own lines for display equations. Keep prose and maths apart: put each formula, worked example or derivation step in its own display block rather than inline in a sentence. For multi-step working use one block with \begin{aligned} ... \end{aligned}, one step per line, aligned on "=", with the rule used as \quad\text{(Sum Law)} at the end of the line; put the final answer in \boxed{...}. Use cases for piecewise functions.
-- Chart: a fenced block with language `chart` containing JSON only:
-  {"type": "line|area|scatter|bar|pie", "title": "...", "x_label": "...", "y_label": "...",
-   "series": [{"name": "...", "data": [[x, y], ...]}            // points (line/area/scatter)
-              {"name": "f(x)=x^2", "fn": "x^2", "domain": [-3, 3]}  // plotted function: + - * / ^ sin cos tan sqrt abs ln log exp pi e
-              {"name": "Sales", "data": [3, 5, 2]}],              // bar/pie values, with "labels": ["Q1", "Q2", "Q3"] at top level
-   "x_range": [min, max], "y_range": [min, max]}                  // optional
-- Interactive widget: for anything that benefits from interaction (sliders, toggles, animation, step-through, simulations, diagrams, drawings), a fenced block with language `widget` containing one self-contained HTML fragment (inline <style>, <svg>/<canvas>, <script>; no external files or network). The page already has theme CSS variables --bg, --panel, --text, --muted, --primary, --accent, --success, --warn, --danger, --border and styled inputs; use them so it fits light and dark mode. Keep it compact (≤ 520px tall), label controls, show live values, and add one sentence explaining what to try.
-Put a short explanation in normal text around visuals. Never wrap these blocks in other code fences."""
+# How answers are written: ChatGPT's layout, which the user finds easiest to learn from (docs/CHAT_STYLE_PLAN.md).
+STYLE = r"""How to write answers — the reader is a student, so make every answer easy to follow:
+- Pace: one idea per line. Short plain sentences, no filler or preamble. A lead-in on its own line ("Multiplying gives", "Substitute into the second equation:", "Therefore,"), then the result on the next line.
+- Structure longer answers with `## ` for each question or part and `### Step 1: …` for steps, each followed by a one-line goal ("Solve Ly = b."). Put a line with only `---` between separate questions. Short answers need no headings.
+- Bullets only for short text items. Never put equations or working inside bullets. Summaries, comparisons and vocab go in a Markdown table.
+- With a visual: heading, one or two sentences on what to do with it, the visual, then the explanation (key result boxed), a small table of values to try, and a bold takeaway line such as **Key concept:**, **Common mistake:** or **Assumptions:**.
+- End with either that takeaway or one short concrete offer of what to do next (e.g. "Want me to do Exercise 3 the same way?"). If the request is ambiguous, ask one short question instead of guessing.
+- Only add "revision" or "new concept" sections when the user asks for them.
+- Languages: for each item put a bold label with the word (e.g. **1. 一本书**), then an italic pinyin/romanisation line, then a plain English line, each on its own line; finish with a summary table."""
+
+MATHS = r"""Maths (the app renders LaTeX):
+- Inline maths with $...$; display maths with $$...$$ on its own lines. Every equation that matters is display maths, centred on its own, never inside a sentence or a bullet.
+- One step per display block: each change to an equation gets its own $$...$$ with a short text lead-in before it. Don't chain several steps with \Rightarrow on one line.
+- A system of equations shown together goes in one block: \begin{aligned} 2x+y &= 9 \\ 3y &= 7 \end{aligned}.
+- Put each solved intermediate value, every final answer and any key formula in \boxed{...}.
+- Set up first, then algebra: write the matrix or formula form, then "Multiplying gives" the equations.
+- Double-check arithmetic before writing; when the check_maths tool is available, use it for anything non-trivial.
+
+Example of the pacing:
+### Step 2: Back substitution
+Solve Ux = y, starting from the bottom row.
+
+$$2x_3 = 4$$
+
+So
+
+$$\boxed{x_3 = 2}$$
+
+Substitute into the second equation:
+
+$$3x_2 + 2 = 7$$
+
+$$\boxed{x_2 = \tfrac{5}{3}}$$"""
+
+# Rendered by the app: native diagrams and charts, and sandboxed interactive HTML widgets with a built-in kit
+# (app/lib/widgets/widget_kit.dart; keep WIDGET_KIT in step with it).
+VISUALS = r"""Visuals render inline. Use them when they help understanding (maths, data, processes, "show me", "graph", "visualise", anything a picture or a slider explains better). Place each at the step it explains, with a sentence before it. Never wrap these blocks in other fences.
+- Matrix (```matrix, JSON): {"title": "Lower triangular (L)", "rows": [[2,0,0],[3,1,0],[4,5,2]], "highlight": "lower", "color": "green", "label": "L =", "caption": "All entries above the diagonal are zero."}. highlight: lower|upper|strict_lower|strict_upper|diagonal|all, or "colors": a grid of green|blue|red|amber|grey|"" per cell (pivot green, entries to eliminate red). Optional "row_notes": ["", "R_2 - 3R_1", ""] and "legend": [{"color": "green", "label": "multipliers"}]. Cells may be TeX like "\\frac{5}{3}".
+- Compare (```compare, JSON): 2–3 cards side by side: {"items": [{"title": "Forward substitution", "sequence": ["y_1","y_2","y_3"], "color": "green", "caption": "Top to bottom"}, {"title": "…", "matrix": {"rows": [[…]], "highlight": "upper"}, "color": "blue"}, {"title": "…", "tex": "Ux = y"}, {"title": "…", "text": "…"}]}.
+- Flow (```flow, JSON): {"steps": [{"title": "Original problem", "tex": "Ax = b"}, {"title": "Factor", "tex": "A = LU", "color": "blue"}, {"title": "Answer", "tex": "x", "color": "green"}], "caption": "…"}: boxes joined by arrows, top to bottom.
+- Chart (```chart, JSON): {"type": "line|area|scatter|bar|pie", "title": "...", "x_label": "...", "y_label": "...", "series": [{"name": "...", "data": [[x, y], ...]} | {"name": "f(x)=x^2", "fn": "x^2", "domain": [-3, 3]} | {"name": "Sales", "data": [3, 5, 2]}], "labels": [...], "x_range": [a, b], "y_range": [c, d]}. fn supports + - * / ^ sin cos tan sqrt abs ln log exp pi e.
+- Interactive widget (```widget): one self-contained HTML fragment (no external files or network). Use it whenever a number changes the picture: sliders for the inputs, the drawing redrawn live, the results and the formula with current values substituted, and motion animated (a projectile's dot travelling along its path). Start with <h3>Title</h3> (it becomes the card header). Build it with the kit below instead of your own UI."""
+
+WIDGET_KIT = r"""Widget kit (global `V`; pass null as parent to append to the widget, in this order: plot, sliders, results, formula):
+- V.plot(parent, {x: [x0, x1], y: [y0, y1], xLabel, yLabel, height, xStep, xTicks: v => label}) → P: P.clear() wipes and redraws the axes; P.fn(f, {color, dash, fill, from, to}); P.path([[x, y], …], opts); P.line(x1, y1, x2, y2, {color, dash}); P.arrow(x1, y1, x2, y2, {color, label}); P.dot(x, y, {color, r, label, onDrag: (x, y) => …}); P.rect(x, y, w, h, {color}); P.text(x, y, "s", {color}). Keep the axes fixed while sliders move. Colours: blue (main curve), orange, teal, purple, red, green, amber, muted.
+- V.slider(parent, {label, min, max, step, value, unit, ends: ["1 rectangle", "100 rectangles"], onInput}) → {value, set(v)}.
+- V.choice(parent, {label, options: ["Left", "Midpoint", "Right"], value, onChange}) → segmented control.
+- V.stats(parent, [{id, label, color}]) → {set(id, number, unit, digits)}: result tiles; colour the key one to match its curve.
+- V.formula(parent) → {set(html) or set([{caption, html}, …])}: inset panel with the formula and current values substituted, live numbers in <b>. V.caption(parent) → {set(text)}: one line like "Rises 8.3 m · travels 33.1 m · airborne 2.6 s".
+- V.legend(parent, [{color, label, shape: "line" | "dot" | ""}]).
+- V.play(P, {duration: () => seconds, onFrame: t => …}) → real-time animation that starts on its own, loops with a short hold at the end and puts Pause/Play on the plot; t runs 0→1; call .restart() when an input changes.
+- V.stepper(parent, [{title, text}, …], (i, step, el) => …) → Previous / Reset / Next with "Step i of n" and a progress bar.
+- V.quiz(parent, [{q, options: […], answer: index, explain}]) → multiple choice with "k/n answered" and reset.
+- V.note(parent, "what to try"), V.fmt(x, digits), V.el(tag, attrs, ...children).
+Example:
+```widget
+<h3>Projectile motion</h3>
+<script>
+const g = 9.8, P = V.plot(null, {x: [0, 70], y: [0, 30], xLabel: 'Horizontal distance (m)', yLabel: 'Height (m)'});
+const v = V.slider(null, {label: 'Initial speed', min: 10, max: 25, value: 18, unit: 'm/s', onInput: () => anim.restart()});
+const a = V.slider(null, {label: 'Launch angle', min: 15, max: 75, value: 45, unit: '°', onInput: () => anim.restart()});
+const S = V.stats(null, [{id: 'R', label: 'Range', color: 'blue'}, {id: 'H', label: 'Max height'}, {id: 'T', label: 'Flight time'}]);
+const F = V.formula(null);
+const flight = () => 2 * v.value * Math.sin(a.value * Math.PI / 180) / g;
+const anim = V.play(P, {duration: flight, onFrame: draw});
+function draw(k) {
+  const th = a.value * Math.PI / 180, vx = v.value * Math.cos(th), vy = v.value * Math.sin(th), T = flight();
+  const at = t => [vx * t, vy * t - g * t * t / 2];
+  P.clear();
+  P.fn(x => x * Math.tan(th) - g * x * x / (2 * vx * vx), {from: 0, to: vx * T});
+  for (let i = 0; i <= 8; i++) P.dot(...at(T * i / 8), {r: i % 8 ? 2.8 : 4});
+  P.line(vx * T / 2, 0, vx * T / 2, vy * vy / (2 * g), {dash: true});
+  P.arrow(0, 0, vx / 2, vy / 2, {color: 'red', label: 'v₀'});
+  P.dot(...at(k * T), {r: 6, color: 'orange'});
+  S.set('R', vx * T, 'm', 1); S.set('H', vy * vy / (2 * g), 'm', 1); S.set('T', T, 's', 2);
+  F.set([{caption: 'Range', html: `R = v₀² sin 2θ / g = <b>${V.fmt(v.value, 0)}</b>² · sin <b>${V.fmt(2 * a.value, 0)}°</b> / 9.8 = <b>${V.fmt(vx * T, 1)} m</b>`}]);
+}
+</script>
+```"""
+
 
 
 def system_prompt(chat_config: dict[str, Any] | None, personal: str = "") -> str:
@@ -140,8 +209,9 @@ def system_prompt(chat_config: dict[str, Any] | None, personal: str = "") -> str
         "square-bracket numbers right after the claim, e.g. [3] or [2][5]. Never invent citation numbers.",
         "If the sources do not contain the answer, say so plainly, then you may add general knowledge clearly "
         "labelled as not from the sources.",
-        "Use Markdown: short paragraphs, **bold** key terms, bullet lists where helpful.",
-        VISUALS if cc.get("visuals", True) else "",
+        STYLE,
+        MATHS,
+        f"{VISUALS}\n{WIDGET_KIT}" if cc.get("visuals", True) else "",
         goal_text,
         LENGTHS.get(cc.get("length", "default"), ""),
         personal,

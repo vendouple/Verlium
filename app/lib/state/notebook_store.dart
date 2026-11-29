@@ -331,6 +331,8 @@ class NotebookStore extends ChangeNotifier {
               answer.thoughtFor = DateTime.now().difference(answer.thinkingStarted!);
             }
             answer.content += e.data['text'] as String;
+          case 'replace': // the server dropped text written before a tool call
+            answer.content = e.data['text'] as String;
           case 'done':
             final done = ChatMessage.fromJson({...e.data, 'role': 'assistant'});
             done.thoughtFor = answer.thoughtFor;

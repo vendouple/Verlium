@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../theme.dart';
+import 'widget_kit.dart';
 
 String _css(Color c) {
   final argb = c.toARGB32();
@@ -14,13 +15,19 @@ String _css(Color c) {
 String widgetPage(String body, VTokens v, {required bool dark}) => '''<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:${_css(v.tonal)};--panel:${_css(v.panel)};--text:${_css(v.text)};--strong:${_css(v.textStrong)};
---muted:${_css(v.textMuted)};--primary:${_css(v.primary)};--accent:#F6A23A;--success:${_css(v.success)};
---warn:#F6C344;--danger:${_css(v.error)};--border:${_css(v.divider)};color-scheme:${dark ? 'dark' : 'light'}}
+:root{--bg:${_css(v.card)};--card:${_css(v.card)};--panel:${_css(v.panel)};--chip:${_css(v.greyFill)};
+--text:${_css(v.text)};--strong:${_css(v.textStrong)};--muted:${_css(v.textMuted)};--primary:${_css(v.primary)};
+--accent:${_css(v.amber)};--success:${_css(v.green)};--warn:${_css(v.amber)};--danger:${_css(v.red)};
+--green:${_css(v.green)};--blue:${_css(v.blue)};--red:${_css(v.red)};--amber:${_css(v.amber)};
+--green-fill:${_css(v.greenFill)};--blue-fill:${_css(v.blueFill)};--red-fill:${_css(v.redFill)};--amber-fill:${_css(v.amberFill)};
+--border:${_css(v.cardBorder)};--hairline:${_css(v.hairline)};
+--track:${dark ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.06)'};--inset:${dark ? '#121212' : '#f0f0f1'};
+--teal:${dark ? '#1fb394' : '#0f8a70'};--orange:${dark ? '#e78b32' : '#c96a10'};--purple:${dark ? '#a46cff' : '#7a3de0'};
+color-scheme:${dark ? 'dark' : 'light'}}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
 font:14px/1.5 "Segoe UI",Inter,system-ui,-apple-system,Roboto,sans-serif;overflow:hidden}
-#root{padding:14px 16px}
+#root{padding:4px 16px 16px}
 h1,h2,h3,h4{color:var(--strong);margin:.2em 0 .5em;font-weight:600}
 h1{font-size:18px}h2{font-size:16px}h3{font-size:15px}
 input[type=range]{width:100%;accent-color:var(--primary);height:22px}
@@ -33,7 +40,8 @@ label{color:var(--muted)}
 svg text{fill:var(--text)}
 svg,img,canvas{-webkit-user-drag:none;user-select:none}
 canvas,svg{max-width:100%}
-</style></head>
+$widgetKitCss</style>
+<script>$widgetKitJs</script></head>
 <body><div id="root">$body</div>
 <script>
 (function(){
@@ -67,8 +75,42 @@ class HtmlWidgetView extends StatefulWidget {
 class _HtmlWidgetViewState extends State<HtmlWidgetView> {
   double _height = 320;
   bool _source = false, _loaded = false;
-  String? _jsError;
+  String? _jsError, _status;
   int _reload = 0;
+
+  // Webviews are heavy (one renderer each), so a widget loads only once it scrolls near the screen.
+  bool _inView = false;
+  ScrollPosition? _pos;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final p = Scrollable.maybeOf(context)?.position;
+    if (p != _pos) {
+      _pos?.removeListener(_checkInView);
+      _pos = p;
+      _pos?.addListener(_checkInView);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkInView());
+  }
+
+  @override
+  void dispose() {
+    _pos?.removeListener(_checkInView);
+    super.dispose();
+  }
+
+  void _checkInView() {
+    if (_inView || !mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final screen = MediaQuery.sizeOf(context).height;
+    if (top < screen + 400 && top + box.size.height > -400) {
+      _pos?.removeListener(_checkInView);
+      setState(() => _inView = true);
+    }
+  }
 
   String get _title {
     final m = RegExp(r'<h[1-3][^>]*>(.*?)</h[1-3]>', dotAll: true).firstMatch(widget.html) ??
@@ -103,20 +145,23 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: v.tonal,
+        color: v.card,
         borderRadius: BorderRadius.circular(widget.fullscreen ? 0 : 16),
-        border: widget.fullscreen ? null : Border.all(color: v.outline),
+        border: widget.fullscreen ? null : Border.all(color: v.cardBorder),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 6, 0),
+          padding: const EdgeInsets.fromLTRB(16, 8, 6, 0),
           child: Row(children: [
-            Icon(Icons.auto_graph_rounded, size: 18, color: v.primary),
-            const SizedBox(width: 8),
             Expanded(
               child: Text(_title,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: vText(13, 18, weight: FontWeight.w600, color: v.textMuted)),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: vText(15, 22, weight: FontWeight.w600, color: v.textTitle)),
             ),
+            if (_status != null && _status!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(_status!, style: vText(13, 18, color: v.textMuted)),
+              ),
             if (_jsError != null)
               Tooltip(message: 'Script error: $_jsError', child: Icon(Icons.warning_amber_rounded, size: 18, color: v.error)),
             IconButton(
@@ -125,6 +170,7 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
               onPressed: () => setState(() {
                 _reload++;
                 _jsError = null;
+                _status = null;
                 _loaded = false;
               }),
               icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -170,7 +216,7 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
             duration: const Duration(milliseconds: 160),
             height: _height.clamp(60, widget.fullscreen ? 2000 : 900),
             child: Stack(children: [
-              InAppWebView(
+              if (_inView || widget.fullscreen) InAppWebView(
                 key: ValueKey('$_reload$dark'),
                 initialData: InAppWebViewInitialData(
                   data: widgetPage(widget.html, v, dark: dark),
@@ -190,6 +236,12 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
                     callback: (a) {
                       final h = (a.first as num).toDouble();
                       if (mounted) setState(() => _height = h + 2);
+                    },
+                  );
+                  c.addJavaScriptHandler(
+                    handlerName: 'status',
+                    callback: (a) {
+                      if (mounted) setState(() => _status = a.first.toString());
                     },
                   );
                   c.addJavaScriptHandler(handlerName: 'wheel', callback: (a) => _scrollChat((a.first as num).toDouble()));
@@ -214,7 +266,7 @@ class _HtmlWidgetViewState extends State<HtmlWidgetView> {
               if (!_loaded)
                 Positioned.fill(
                   child: ColoredBox(
-                    color: v.tonal,
+                    color: v.card,
                     child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: v.primary))),
                   ),
                 ),
