@@ -6,43 +6,49 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api.dart';
+import 'compat.dart';
 
 const _repo = 'vendouple/Verlium';
 
-/// Set by CI (`--dart-define=APP_BUILD=<run number>`). Local builds are 0 and never prompt.
-const appBuild = int.fromEnvironment('APP_BUILD');
+/// The app's version, X.Y.Z (set by CI from pubspec). Local builds are "dev" and never prompt for updates.
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
 
-/// What users see: "1.2.0" for the first release of a version, "1.2.0.build2" for later ones (set by CI).
-const appLabel = String.fromEnvironment('APP_LABEL', defaultValue: appVersion);
+/// CI's run number (`--dart-define=APP_BUILD`). Never shown: it only breaks a tie between two releases of the
+/// same X.Y.Z (releases before 1.4.0 could share one) and is Android's versionCode. 0 for local builds.
+const appBuild = int.fromEnvironment('APP_BUILD');
 
-/// "Verlium 1.2.0.build2", or "Verlium dev (local build)" for builds that didn't come from CI.
-String get appTitle => appBuild > 0 ? 'Verlium $appLabel' : 'Verlium $appLabel (local build)';
+/// "Verlium 1.4.0", or "Verlium dev (local build)" for builds that didn't come from CI.
+String get appTitle => parseVersion(appVersion) != null ? 'Verlium $appVersion' : 'Verlium $appVersion (local build)';
 
 class AppRelease {
-  final int build;
+  final int build; // 0 when the tag has none
   final String version, title, notes, pageUrl;
   final String? apkUrl, setupUrl;
   AppRelease(this.build, this.version, this.title, this.notes, this.pageUrl, this.apkUrl, this.setupUrl);
 
-  /// The release's shown version, from its title ("Verlium 1.2.0.build2" → "1.2.0.build2").
-  String get label {
-    final m = RegExp(r'^Verlium\s+(\S+)$').firstMatch(title.trim());
-    return m?.group(1) ?? version;
-  }
+  /// The version shown to users: always X.Y.Z, whatever older release titles said ("1.2.0.build2").
+  String get label => version;
 
-  /// Tags look like v1.0.0-build.42.
+  /// Tags look like v1.4.0, or v1.4.0-build.42 (every release up to 1.4.x; 2.0.0 drops the suffix).
   static AppRelease? fromJson(Map<String, dynamic> j) {
-    final m = RegExp(r'^v([\d.]+)-build\.(\d+)$').firstMatch(j['tag_name']?.toString() ?? '');
+    final m = RegExp(r'^v(\d+\.\d+\.\d+)(?:-build\.(\d+))?$').firstMatch(j['tag_name']?.toString() ?? '');
     if (m == null) return null;
     String? asset(String name) => (j['assets'] as List? ?? const [])
         .cast<Map<String, dynamic>>()
         .where((a) => a['name'] == name)
         .map((a) => a['browser_download_url'] as String)
         .firstOrNull;
-    return AppRelease(int.parse(m.group(2)!), m.group(1)!, j['name'] ?? j['tag_name'], j['body'] ?? '',
+    return AppRelease(int.tryParse(m.group(2) ?? '') ?? 0, m.group(1)!, j['name'] ?? j['tag_name'], j['body'] ?? '',
         j['html_url'] ?? 'https://github.com/$_repo/releases', asset('verlium-android.apk'),
         asset('verlium-windows-setup.exe'));
+  }
+
+  /// Newer than the installed app ([version], [build]): a higher X.Y.Z, or the same one rebuilt (both builds
+  /// known). Local "dev" builds never see an update.
+  bool newerThan(String version, int build) {
+    if (parseVersion(version) == null || parseVersion(this.version) == null) return false;
+    final c = compareVersions(this.version, version);
+    return c > 0 || (c == 0 && this.build > 0 && build > 0 && this.build > build);
   }
 }
 
@@ -78,7 +84,7 @@ class Updates extends ChangeNotifier {
   String? error;
   DateTime? _checked;
 
-  bool get appAvailable => app != null && app!.build > appBuild && appBuild > 0;
+  bool get appAvailable => app?.newerThan(appVersion, appBuild) ?? false;
 
   /// Startup check: the app's release and the server's own (already auto-checked) update status.
   Future<void> check({bool force = false}) async {
@@ -129,7 +135,7 @@ class Updates extends ChangeNotifier {
     installing = true;
     notifyListeners();
     try {
-      final file = File('${Directory.systemTemp.path}\\verlium-setup-${rel.build}.exe');
+      final file = File('${Directory.systemTemp.path}\\verlium-setup-${rel.version}.exe');
       final r = await http.get(Uri.parse(rel.setupUrl!));
       if (r.statusCode != 200) throw Exception('Download failed (${r.statusCode})');
       await file.writeAsBytes(r.bodyBytes, flush: true);

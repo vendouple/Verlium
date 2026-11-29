@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.0
+
+**Ask about this**
+- Right-click anywhere on an answer, including maths, pictures and empty space, and choose **Ask about this
+  answer** (the whole answer) or **Ask about an area** (draw the box). Nothing needs to be selected first.
+  With text selected, **Ask about this** asks about just that.
+- Clicking *Ask about this* now visibly opens the side chat: it scrolls into view under the answer instead of
+  opening below the screen, and it keeps working even if the click clears the selection.
+- **Select all** highlights the whole answer as one block instead of line by line.
+- Phones: long-press an answer for **Ask about this answer**, **Ask about an area**, **Select all** and
+  **Copy**. A long press on text still selects that word, and its menu has *Ask about this*.
+- If a picture of the boxed area can't be taken, a message says so instead of nothing happening.
+
+**Versions**
+- Versions are now plain X.Y.Z everywhere: the app, the update card, the Windows installer ("Verlium 1.4.0",
+  no "(build N)"), release titles and the server. Each release needs a new version; pushing the same version
+  again stops the build and asks for a bump.
+- The update check compares X.Y.Z first; a build number is only used to break a tie. 1.4.0 already reads plain
+  `v2.0.0` release tags, ready for 2.0.0. Release tags keep their old `-build.N` ending until then, so apps on
+  1.3.x can still update to 1.4.0.
+
 ## 1.3.1
 
 **App and server versions**

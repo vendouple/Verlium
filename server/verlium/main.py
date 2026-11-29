@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
 
 COMMIT = system.current_commit()  # the code this process is running; the app watches it change after an update
 
-# The server's own version (server/pyproject.toml + server builds since), separate from the app's.
+# The server's own version (X.Y.Z from server/pyproject.toml), separate from the app's.
 app = FastAPI(title="Verlium", version=system.VERSION, lifespan=lifespan)
 
 for r in (activity.router, notebooks.router, sources.router, notes.router, chat.router, settings.router, studio.router,

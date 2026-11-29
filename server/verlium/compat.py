@@ -9,8 +9,8 @@ APPS is a list of version ranges, checked in order; the first that contains the 
 - "read_only":  the app can read, but every change (POST/PUT/PATCH/DELETE) is refused with 426;
 - no match:     incompatible, everything under /api is refused with 426 so the app shows "update the app".
 
-"from" and "to" are inclusive and compare the first three numbers ("1.3.4.build2" is inside "to": "1.3.4");
-"to": None means no upper limit. Because the first match wins, a narrow rule (one bad build) goes above a broad
+"from" and "to" are inclusive and compare the first three numbers (anything after them, like an old "1.3.4.build2", is ignored);
+"to": None means no upper limit. Because the first match wins, a narrow rule (one bad version) goes above a broad
 one. /health reports the list so the app can explain a mismatch.
 
 How to change it after a server change:
@@ -29,7 +29,7 @@ import re
 from fastapi import Header, HTTPException, Query, Request
 
 APPS: list[dict] = [
-    # 1.3.1 changed no API, so 1.3.0 apps still work fully.
+    # 1.3.1 and 1.4.0 changed no API, so 1.3.0 apps still work fully.
     {"from": "1.3.0", "to": None, "level": "full"},
 ]
 LEGACY_APP = "1.3.0"
@@ -38,7 +38,7 @@ READS = {"GET", "HEAD", "OPTIONS"}
 
 
 def parse(version: str | None) -> tuple[int, int, int] | None:
-    """ "1.3.1", "1.3.1.build4" → (1, 3, 1). None for anything else ("dev", missing)."""
+    """ "1.3.1" → (1, 3, 1); a pre-1.4 suffix ("1.3.1.build4") is ignored. None for anything else ("dev", missing)."""
     m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)", version or "")
     return (int(m[1]), int(m[2]), int(m[3])) if m else None
 

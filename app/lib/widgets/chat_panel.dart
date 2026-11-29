@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/gestures.dart' show HitTestResult, PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent, SelectedContent;
+import 'package:flutter/rendering.dart' show RenderParagraph, ScrollCacheExtent, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -60,6 +61,15 @@ class _ChatPanelState extends State<ChatPanel> {
   String _selected = ''; // current text selection in the chat
   Object? _selectedIn; // the region holding it: an answer's id, or 'chat' for the rest
   Offset? _askAt; // where the "Ask about this" chip sits (desktop, after selecting with the mouse)
+  // What the chip asks about, copied when it appears: clicking it can clear the selection before the tap lands.
+  String _chipQuote = '';
+  Object? _chipIn;
+  final Map<String, GlobalKey<SelectionAreaState>> _regionKeys = {}; // each answer's selection region
+  final Map<String, GlobalKey> _asideKeys = {}; // side chats, to scroll them into view when they open
+  String? _wholeAnswer; // answer picked with Select all: drawn as one highlighted block
+  String? _wholeText; // its selected text, to notice when the selection changes to something else
+  Timer? _hold; // touch long-press on an answer
+  Offset? _holdAt;
   String? _snipping; // answer being boxed for "ask about part of this"
   final Map<String, Uint8List> _snips = {}; // picture of the boxed part, by answer
 
@@ -110,6 +120,7 @@ class _ChatPanelState extends State<ChatPanel> {
   @override
   void dispose() {
     _dropTimer?.cancel();
+    _hold?.cancel();
     store.removeListener(_autoScroll);
     _scroll.dispose();
     _focus.dispose();
@@ -221,6 +232,17 @@ class _ChatPanelState extends State<ChatPanel> {
   /// one more. Clearing a region that doesn't hold the selection leaves it alone.
   void _onSelection(Object region, SelectedContent? s) {
     final text = s?.plainText ?? '';
+    // Select all draws the answer as one block until the selection becomes something else.
+    if (_wholeAnswer != null && (region == _wholeAnswer || text.trim().isNotEmpty)) {
+      if (region == _wholeAnswer && text.trim().isNotEmpty && (_wholeText == null || _wholeText == text)) {
+        _wholeText = text;
+      } else {
+        setState(() {
+          _wholeAnswer = null;
+          _wholeText = null;
+        });
+      }
+    }
     if (text.trim().isNotEmpty) {
       _selected = text;
       _selectedIn = region;
@@ -229,33 +251,68 @@ class _ChatPanelState extends State<ChatPanel> {
     if (_selectedIn != region) return;
     _selected = '';
     _selectedIn = null;
-    if (_askAt != null) setState(() => _askAt = null);
+    // The chip stays, with its own copy of the quote: clicking it can clear the selection before the tap lands.
+    // It goes away on the next press in the chat, a scroll, or once used.
   }
 
-  /// Right-click / long-press menu: the usual items, *Select all* for the answer under the pointer (then the
-  /// "Ask about this" chip appears), and *Ask about this* once something is selected.
+  ChatMessage? _byId(Object? id) => id is String ? store.messages.where((m) => m.id == id).firstOrNull : null;
+
+  /// Right-click / long-press menu. On an answer it always offers *Ask about this answer* and *Ask about an area*
+  /// (maths and pictures are hard to select), plus *Ask about this* for a selection; then the usual items, with
+  /// *Select all* taking just the answer under the pointer.
   Widget _selectionMenu(BuildContext context, SelectableRegionState state, Object region) {
     final at = state.contextMenuAnchors.primaryAnchor;
+    final quote = _selectedIn == region ? _selected.trim() : '';
+    final answer = _byId(region);
+    final canAsk = answer != null && !answer.streaming && answer.content.isNotEmpty;
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: state.contextMenuAnchors,
       buttonItems: [
-        for (final b in state.contextMenuButtonItems)
-          b.type == ContextMenuButtonType.selectAll
-              ? b.copyWith(onPressed: () {
-                  b.onPressed?.call();
-                  _offerAskAt(at);
-                })
-              : b,
-        if (_selected.trim().isNotEmpty && _selectedIn == region)
+        if (quote.isNotEmpty)
           ContextMenuButtonItem(
             label: 'Ask about this',
             onPressed: () {
               state.hideToolbar();
-              _askAboutSelection(at);
+              final m = answer ?? _answerAt(at);
+              if (m != null) _askAbout(m, quote);
             },
           ),
+        if (canAsk) ...[
+          ContextMenuButtonItem(
+            label: 'Ask about this answer',
+            onPressed: () {
+              state.hideToolbar();
+              _askAbout(answer, '');
+            },
+          ),
+          ContextMenuButtonItem(
+            label: 'Ask about an area',
+            onPressed: () {
+              state.hideToolbar();
+              _startSnip(answer);
+            },
+          ),
+        ],
+        for (final b in state.contextMenuButtonItems)
+          b.type == ContextMenuButtonType.selectAll
+              ? b.copyWith(onPressed: () {
+                  b.onPressed?.call();
+                  _selectedAll(region, at);
+                })
+              : b,
       ],
     );
+  }
+
+  /// After Select all: one highlight block over the answer, and (desktop) the chip next to it.
+  void _selectedAll(Object region, Offset? at) {
+    if (region is String) {
+      setState(() {
+        _wholeAnswer = region;
+        _wholeText = null;
+      });
+    }
+    if (at != null) _offerAskAt(at);
   }
 
   /// Desktop: shows the "Ask about this" chip at a point on screen once the selection has settled.
@@ -265,20 +322,126 @@ class _ChatPanelState extends State<ChatPanel> {
       if (!mounted || _selected.trim().isEmpty || _snipping != null) return;
       final box = context.findRenderObject() as RenderBox?;
       if (box == null || !box.attached) return;
-      setState(() => _askAt = box.globalToLocal(global));
+      _showChip(box.globalToLocal(global));
     });
   }
 
-  void _askAboutSelection(Offset global) {
-    final quote = _selected.trim();
-    final region = _selectedIn;
-    final m = (region is String ? store.messages.where((m) => m.id == region).firstOrNull : null) ?? _answerAt(global);
-    setState(() => _askAt = null);
-    if (quote.isEmpty || m == null || m.streaming) return;
+  void _showChip(Offset local) => setState(() {
+        _askAt = local;
+        _chipQuote = _selected.trim();
+        _chipIn = _selectedIn;
+      });
+
+  void _hideChip() {
+    if (_askAt != null) setState(() => _askAt = null);
+  }
+
+  /// Asks about [quote] in answer [m], or about the whole answer when [quote] is empty. Desktop opens the side
+  /// chat under the answer and scrolls it into view (it used to open off screen, so nothing seemed to happen);
+  /// phones open a sheet that asks in a branch.
+  void _askAbout(ChatMessage m, String quote) {
+    _hideChip();
+    if (m.streaming) return;
     if (isPhone(context)) {
       showAskSheet(context, store, m, quote: quote);
-    } else {
-      store.openAside(m, quote: quote.length > 2000 ? '${quote.substring(0, 2000)}…' : quote);
+      return;
+    }
+    store.openAside(m, quote: quote.length > 2000 ? '${quote.substring(0, 2000)}…' : quote);
+    _revealAside(m.id);
+  }
+
+  void _revealAside(String id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _asideKeys[id]?.currentContext;
+      if (ctx == null || !mounted) return;
+      _stickToBottom = false;
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    });
+  }
+
+  void _startSnip(ChatMessage m) => setState(() {
+        _askAt = null;
+        _snipping = m.id;
+      });
+
+  // ---- touch: long-press anywhere on an answer ----
+  // A long press on text still selects that word (its menu has the ask items). On maths, pictures or empty
+  // space the word it would grab is just the nearest one, so that selection is dropped and the answer's own
+  // menu opens instead.
+  void _holdDown(PointerDownEvent e, ChatMessage m) {
+    _hold?.cancel();
+    if (e.kind != PointerDeviceKind.touch || m.streaming || _snipping != null) return;
+    if (_isOnText(e.position)) return;
+    _holdAt = e.position;
+    _hold = Timer(const Duration(milliseconds: 550), () {
+      _hold = null;
+      if (!mounted) return;
+      final region = _regionKeys[m.id]?.currentState?.selectableRegion;
+      region?.clearSelection();
+      region?.hideToolbar();
+      _answerSheet(m);
+    });
+  }
+
+  /// Whether a point on screen is over a line of plain text (not maths, a picture or empty space).
+  bool _isOnText(Offset global) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, global, View.of(context).viewId);
+    for (final hit in result.path) {
+      final t = hit.target;
+      if (t is! RenderParagraph || !t.attached) continue;
+      final local = t.globalToLocal(global);
+      final len = t.text.toPlainText().length;
+      for (final b in t.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: len))) {
+        if (b.toRect().inflate(4).contains(local)) return true;
+      }
+    }
+    return false;
+  }
+
+  void _holdMove(PointerMoveEvent e) {
+    if (_holdAt != null && (e.position - _holdAt!).distance > 12) _holdUp();
+  }
+
+  void _holdUp() {
+    _hold?.cancel();
+    _hold = null;
+    _holdAt = null;
+  }
+
+  Future<void> _answerSheet(ChatMessage m) async {
+    final v = context.v;
+    Widget item(BuildContext c, String value, IconData icon, String label) => ListTile(
+          leading: Icon(icon, color: v.iconMuted),
+          title: Text(label, style: vText(16, 22, color: v.textStrong)),
+          onTap: () => Navigator.pop(c, value),
+        );
+    final pick = await showVSheet<String>(
+      context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          item(c, 'ask', Icons.format_quote_rounded, 'Ask about this answer'),
+          item(c, 'area', Icons.highlight_alt_rounded, 'Ask about an area'),
+          item(c, 'all', Icons.select_all_rounded, 'Select all'),
+          item(c, 'copy', Icons.copy_rounded, 'Copy'),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'ask':
+        _askAbout(m, '');
+      case 'area':
+        _startSnip(m);
+      case 'all':
+        _regionKeys[m.id]?.currentState?.selectableRegion.selectAll(SelectionChangedCause.toolbar);
+        _selectedAll(m.id, null);
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: m.content));
+        if (mounted) toast(context, 'Copied');
     }
   }
 
@@ -289,7 +452,10 @@ class _ChatPanelState extends State<ChatPanel> {
     if (key == null) return;
     try {
       final png = await captureRegion(key, rect, MediaQuery.of(context).devicePixelRatio.clamp(1.0, 3.0));
-      if (png == null) return;
+      if (png == null) {
+        if (mounted) toast(context, 'Could not take a picture of that area. Try a bigger box.', level: 'error');
+        return;
+      }
       final img = await store.uploadSnip(png);
       if (!mounted) return;
       if (isPhone(context)) {
@@ -297,6 +463,7 @@ class _ChatPanelState extends State<ChatPanel> {
       } else {
         setState(() => _snips[m.id] = png);
         store.openAside(m, image: img);
+        _revealAside(m.id);
       }
     } catch (e) {
       if (mounted) toast(context, 'Could not use that area: $e', level: 'error');
@@ -447,13 +614,15 @@ class _ChatPanelState extends State<ChatPanel> {
         return Stack(children: [
           Positioned.fill(
             child: Listener(
+              // A new press in the chat retires the chip (the chip itself sits outside this, so pressing it doesn't).
+              onPointerDown: (e) {
+                if (e.buttons == kPrimaryButton) _hideChip();
+              },
               // Desktop: after selecting text with the mouse, offer "Ask about this" next to it (like ChatGPT).
               onPointerUp: phone
                   ? null
                   : (e) => WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted && _selected.trim().isNotEmpty && _snipping == null) {
-                          setState(() => _askAt = e.localPosition);
-                        }
+                        if (mounted && _selected.trim().isNotEmpty && _snipping == null) _showChip(e.localPosition);
                       }),
               child: SelectionArea(
                 onSelectionChanged: (s) => _onSelection('chat', s),
@@ -503,7 +672,12 @@ class _ChatPanelState extends State<ChatPanel> {
               top: (_askAt!.dy + 14).clamp(0.0, (c.maxHeight - 44).clamp(0.0, double.infinity)),
               child: AskChip(onPressed: () {
                 final box = context.findRenderObject() as RenderBox?;
-                _askAboutSelection(box?.localToGlobal(_askAt!) ?? _askAt!);
+                final m = _byId(_chipIn) ?? _answerAt(box?.localToGlobal(_askAt!) ?? _askAt!);
+                if (m != null && _chipQuote.isNotEmpty) {
+                  _askAbout(m, _chipQuote);
+                } else {
+                  _hideChip();
+                }
               }),
             ),
         ]);
@@ -522,13 +696,41 @@ class _ChatPanelState extends State<ChatPanel> {
           if (m.steps.isNotEmpty || m.thinking.isNotEmpty || thinkingNow)
             _ThoughtProcess(message: m, active: thinkingNow),
           if (m.content.isNotEmpty)
-            Stack(children: [
+            Stack(clipBehavior: Clip.none, children: [
+              // Select all: one block over the whole answer instead of patchy per-line highlights.
+              if (_wholeAnswer == m.id)
+                Positioned(
+                  left: -10,
+                  right: -10,
+                  top: -6,
+                  bottom: -6,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      key: ValueKey('whole-answer-${m.id}'),
+                      decoration: BoxDecoration(
+                        color: v.primary.withValues(alpha: .14),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: v.primary.withValues(alpha: .5)),
+                      ),
+                    ),
+                  ),
+                ),
               SelectionArea(
+                key: _regionKeys.putIfAbsent(m.id, GlobalKey<SelectionAreaState>.new),
                 onSelectionChanged: (s) => _onSelection(m.id, s),
                 contextMenuBuilder: (context, state) => _selectionMenu(context, state, m.id),
-                child: RepaintBoundary(
-                  key: _keyFor(_answerKeys, m.id),
-                  child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+                child: DefaultSelectionStyle.merge(
+                  selectionColor: _wholeAnswer == m.id ? Colors.transparent : null,
+                  child: Listener(
+                    onPointerDown: (e) => _holdDown(e, m),
+                    onPointerMove: _holdMove,
+                    onPointerUp: (_) => _holdUp(),
+                    onPointerCancel: (_) => _holdUp(),
+                    child: RepaintBoundary(
+                      key: _keyFor(_answerKeys, m.id),
+                      child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+                    ),
+                  ),
                 ),
               ),
               if (_snipping == m.id) Positioned.fill(child: SnipOverlay(onDone: (r) => _snipDone(m, r))),
@@ -559,12 +761,15 @@ class _ChatPanelState extends State<ChatPanel> {
               onSnip: () => setState(() => _snipping = _snipping == m.id ? null : m.id),
             ),
           if (store.asides[m.id]?.open == true && !isPhone(context))
-            AsidePanel(
-              key: ValueKey('aside-${m.id}'),
-              aside: store.asides[m.id]!,
-              preview: _snips[m.id],
-              onCitation: _openCitation,
-              onClose: () => store.closeAside(m.id),
+            KeyedSubtree(
+              key: _keyFor(_asideKeys, m.id),
+              child: AsidePanel(
+                key: ValueKey('aside-${m.id}'),
+                aside: store.asides[m.id]!,
+                preview: _snips[m.id],
+                onCitation: _openCitation,
+                onClose: () => store.closeAside(m.id),
+              ),
             ),
         ],
       ),

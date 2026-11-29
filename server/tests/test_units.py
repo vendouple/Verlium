@@ -212,8 +212,8 @@ def test_scanned_pdf_pages_are_found_and_rendered():
     assert filled.pages[1] == (len(ex.page_texts[0]) + 2, 2)
 
 
-def test_server_version_label():
-    from verlium.routers.system import version_label
-    assert version_label("1.2.0", 0) == "1.2.0"
-    assert version_label("1.2.0", 1) == "1.2.0.build2"
-    assert version_label("1.2.0", 4) == "1.2.0.build5"
+def test_server_version_is_plain_xyz():
+    import re
+
+    from verlium.routers.system import server_version
+    assert re.fullmatch(r"\d+\.\d+\.\d+", server_version())

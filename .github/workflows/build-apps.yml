@@ -9,6 +9,8 @@
 #   ANDROID_KEY_PASSWORD       optional; the key's password if it differs from the store password
 # Without the keystore secret the Android job fails rather than publish a debug-signed APK, which
 # would not install over earlier releases. versionCode is the run number, so it always goes up.
+#
+# Versions are X.Y.Z only (app/pubspec.yaml). A push whose version is already released fails: bump it first.
 name: Build apps
 
 on:
@@ -34,25 +36,26 @@ jobs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
       tag: ${{ steps.v.outputs.tag }}
-      label: ${{ steps.v.outputs.label }}
     steps:
       - uses: actions/checkout@v5
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          name=$(grep -E '^version:' app/pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
-          build=${{ github.run_number }}
-          # Shown version: "1.2.0" for the first release of a version, then "1.2.0.build2", "1.2.0.build3"...
-          # until pubspec's version is bumped. The tag keeps the run number, which only goes up, so the
-          # update check (and apps already installed) can still compare builds.
-          prior=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
-            --jq "[.[] | select(.tagName | startswith(\"v$name-build.\"))] | length")
-          if [ "${prior:-0}" -eq 0 ]; then label="$name"; else label="$name.build$((prior + 1))"; fi
+          name=$(grep -E '^version:' app/pubspec.yaml | sed -E 's/version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          # Users only ever see X.Y.Z, so each release needs a new one: bump `version:` in app/pubspec.yaml.
+          taken=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+            --jq "[.[] | select(.tagName == \"v$name\" or (.tagName | startswith(\"v$name-build.\")))] | length")
+          if [ "${taken:-0}" -ne 0 ]; then
+            echo "::error::Verlium $name is already released. Bump version: in app/pubspec.yaml (X.Y.Z) to publish."
+            exit 1
+          fi
+          # The run number stays internal: Android's versionCode (must always go up) and a tie-breaker.
+          # Tags keep the -build.N suffix through 1.4.x because installed 1.3.x apps only recognise that form;
+          # 2.0.0 switches to plain v$name.
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "tag=v$name-build.$build" >> "$GITHUB_OUTPUT"
-          echo "label=$label" >> "$GITHUB_OUTPUT"
+          echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "tag=v$name-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
@@ -91,8 +94,7 @@ jobs:
           flutter build apk --release \
             --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.build }} \
             --dart-define=APP_BUILD=${{ needs.version.outputs.build }} \
-            --dart-define=APP_VERSION=${{ needs.version.outputs.name }} \
-            --dart-define=APP_LABEL=${{ needs.version.outputs.label }}
+            --dart-define=APP_VERSION=${{ needs.version.outputs.name }}
           mv build/app/outputs/flutter-apk/app-release.apk build/verlium-android.apk
       - name: Check APK signature
         working-directory: app
@@ -130,15 +132,14 @@ jobs:
           flutter build windows --release `
             --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.build }} `
             --dart-define=APP_BUILD=${{ needs.version.outputs.build }} `
-            --dart-define=APP_VERSION=${{ needs.version.outputs.name }} `
-            --dart-define=APP_LABEL=${{ needs.version.outputs.label }}
+            --dart-define=APP_VERSION=${{ needs.version.outputs.name }}
       - name: Installer
         working-directory: app/windows
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc /DAppVersion=${{ needs.version.outputs.name }} /DAppBuild=${{ needs.version.outputs.build }} installer.iss
+          & $iscc /DAppVersion=${{ needs.version.outputs.name }} installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path ..\build\windows\x64\runner\Release\* -DestinationPath ..\build\installer\verlium-windows-portable.zip
       - uses: actions/upload-artifact@v4
@@ -161,8 +162,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MSG: ${{ github.event.head_commit.message || 'manual build' }}
         run: |
-          notes="Verlium ${{ needs.version.outputs.label }} from ${GITHUB_SHA::7}: ${COMMIT_MSG%%$'\n'*}"
+          notes="Verlium ${{ needs.version.outputs.name }} from ${GITHUB_SHA::7}: ${COMMIT_MSG%%$'\n'*}"
           gh release create "${{ needs.version.outputs.tag }}" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Verlium ${{ needs.version.outputs.label }}" \
+            --title "Verlium ${{ needs.version.outputs.name }}" \
             --notes "$notes" --latest

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import subprocess
 import time
 import tomllib
@@ -45,23 +44,12 @@ def _git(*args: str) -> str | None:
         return None
 
 
-def version_label(version: str, builds_since_bump: int) -> str:
-    """The server's own version, apart from the app's: "1.2.0" for the commit that set the version, then
-    "1.2.0.build2", "1.2.0.build3"… for later server changes until the version is bumped again."""
-    return version if builds_since_bump <= 0 else f"{version}.build{builds_since_bump + 1}"
-
-
 def server_version() -> str:
+    """The server's own version, X.Y.Z from server/pyproject.toml (apart from the app's). "dev" if unreadable."""
     try:
-        version = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
+        return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
     except (OSError, KeyError, tomllib.TOMLDecodeError):
         return "dev"
-    # The commit that last changed the version line, then server/infra commits after it.
-    bump = _git("log", "-1", "--format=%H", "-G", r"^version[[:space:]]*=", "--", "server/pyproject.toml")
-    if not bump:
-        return version
-    n = _git("rev-list", "--count", f"{bump}..HEAD", "--", "server/", "infra/")
-    return version_label(version, int(n) if n and re.fullmatch(r"\d+", n) else 0)
 
 
 def current_commit() -> str | None:
