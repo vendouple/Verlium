@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from .. import db, memory
+from .. import chat_actions, db, memory
 from ..modeltests import run_test
 from ..providers import ROLE_ENDPOINTS, ROLES, OpenAICompat, ProviderError, RoleConfig, get_role, load_provider
 from ..security import encrypt, mask, decrypt
@@ -162,3 +162,22 @@ async def delete_memory(mid: str):
 async def clear_memory():
     await db.execute("UPDATE memories SET deleted = 1 WHERE deleted = 0")
     return {"ok": True}
+
+
+class ChatToolsIn(BaseModel):
+    studio: str | None = None   # auto | off: the chat may create or suggest Studio outputs
+    planner: str | None = None  # on | off: the chat may suggest to-dos and reminders
+
+
+@router.get("/chat-tools")
+async def get_chat_tools():
+    return await chat_actions.get_settings()
+
+
+@router.put("/chat-tools")
+async def set_chat_tools(body: ChatToolsIn):
+    if body.studio is not None and body.studio not in chat_actions.STUDIO_MODES:
+        raise HTTPException(400, "studio must be auto or off")
+    if body.planner is not None and body.planner not in ("on", "off"):
+        raise HTTPException(400, "planner must be on or off")
+    return await chat_actions.set_settings(body.model_dump(exclude_none=True))

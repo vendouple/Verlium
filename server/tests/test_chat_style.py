@@ -16,7 +16,7 @@ def test_prompt_teaches_rather_than_formats():
     assert p.startswith("You are Verlium, a warm, thoughtful assistant built for studying")
     for mode in ("- Talk:", "- Teach:", "- Guide:", "- Write:", "- Check:"):
         assert mode in p, mode
-    assert "isn't available here yet" in p  # files and images come later; it says so instead of pretending
+    assert "suggest_studio" in p and "isn't available here" in p  # 2.0.0: files via Studio, else it says so
     assert "research assistant" not in p and "Ground every factual statement" not in p
     for needle in ("How you teach", "Reading a study request", "By subject", "say what you're aiming for",
                    "Define every symbol", "never replaces the explanation", "keep doing that until they say otherwise", "A photo with no message", "Physics:", "Chemistry:",

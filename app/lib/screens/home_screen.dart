@@ -168,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: EdgeInsets.symmetric(horizontal: w >= 600 ? 48 : 16, vertical: 16),
                 children: [
                   const UpdateBanners(),
+                  RemindersCard(store: _planner),
                   ListenableBuilder(
                     listenable: _planner,
                     builder: (context, _) => _planner.error != null && _planner.items.isEmpty
@@ -179,12 +180,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Text('Recent notebooks',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: w < 600 ? vText(20, 28, color: v.textTitle) : vText(24, 32, color: v.textTitle)),
+                          style: w < 600 ? vDisplay(24, 30, color: v.textTitle) : vDisplay(32, 40, color: v.textTitle)),
                     ),
                     const SizedBox(width: 12),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
-                          backgroundColor: v.primaryTonal, foregroundColor: v.onPrimaryTonal, minimumSize: const Size(0, 40)),
+                          backgroundColor: v.primaryTonal,
+                          foregroundColor: v.onPrimaryTonal,
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 20)),
                       onPressed: _create,
                       icon: const Icon(Icons.add, size: 20),
                       label: Text(w < 600 ? 'New' : 'New notebook'),
@@ -256,7 +260,7 @@ class _NewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    return SizedBox(
+    return PressSquish(child: SizedBox(
       width: width,
       height: 185,
       child: Material(
@@ -266,14 +270,18 @@ class _NewCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(40),
           onTap: onTap,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            CircleAvatar(
-                radius: 32, backgroundColor: v.primaryTonal, child: Icon(Icons.add, size: 32, color: v.onPrimaryTonal)),
+            Container(
+              width: 68,
+              height: 68,
+              decoration: ShapeDecoration(color: v.primaryTonal, shape: const CookieBorder()),
+              child: Icon(Icons.add_rounded, size: 34, color: v.onPrimaryTonal),
+            ),
             const SizedBox(height: 16),
-            Text('Create new notebook', style: vText(17, 24, color: v.textStrong)),
+            Text('Create new notebook', style: vDisplay(17, 24, weight: FontWeight.w600, color: v.textStrong)),
           ]),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -291,7 +299,7 @@ class _NotebookCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    return SizedBox(
+    return PressSquish(child: SizedBox(
       height: 185,
       child: Material(
         color: v.tonal,
@@ -321,7 +329,7 @@ class _NotebookCard extends StatelessWidget {
                 child: Text(nb.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: vText(20, 24, weight: FontWeight.w500, color: v.textTitle)),
+                    style: vDisplay(20, 24, weight: FontWeight.w600, color: v.textTitle)),
               ),
               const SizedBox(height: 8),
               Text(_meta(nb), style: vText(15, 20, color: v.textMuted)),
@@ -329,7 +337,7 @@ class _NotebookCard extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

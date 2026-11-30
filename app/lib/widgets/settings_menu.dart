@@ -1,6 +1,3 @@
-import 'dart:io' show Platform;
-
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../main.dart';
@@ -8,9 +5,11 @@ import '../screens/memory_screen.dart';
 import '../screens/models_screen.dart';
 import '../state/updates.dart';
 import '../theme.dart';
+import 'chat_tools_settings.dart';
 import 'common.dart';
 import 'notice_host.dart';
 import 'server_settings.dart';
+import 'whats_new.dart';
 
 /// Settings > Check for updates: the app only (the server is checked from Server & updates).
 Future<void> checkAppUpdates(BuildContext context) async {
@@ -21,8 +20,7 @@ Future<void> checkAppUpdates(BuildContext context) async {
   if (!ok) {
     toast(context, "Couldn't reach GitHub to check for updates.", level: 'error');
   } else if (u.appAvailable) {
-    toast(context, 'Verlium ${u.app!.label} is available',
-        level: 'success', actionLabel: !kIsWeb && Platform.isAndroid ? 'Download' : 'Install', onAction: u.installApp);
+    showAppUpdate(context);
   } else {
     toast(context, '$appTitle is up to date.', level: 'success');
   }
@@ -34,6 +32,8 @@ void _open(BuildContext context, String v) {
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModelsScreen()));
     case 'memory':
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MemoryScreen()));
+    case 'tools':
+      showChatToolsSettings(context);
     case 'server':
       showServerSettings(context);
     case 'updates':
@@ -70,6 +70,7 @@ class SettingsButton extends StatelessWidget {
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'models', child: MenuRow(Icons.tune_rounded, 'Models & providers')),
         const PopupMenuItem(value: 'memory', child: MenuRow(Icons.person_outline, 'Personalisation')),
+        const PopupMenuItem(value: 'tools', child: MenuRow(Icons.auto_awesome_outlined, 'Chat tools')),
         const PopupMenuDivider(),
         const _ThemeEntry(),
         const PopupMenuDivider(),
@@ -99,6 +100,7 @@ class _SettingsSheet extends StatelessWidget {
     return Column(mainAxisSize: MainAxisSize.min, children: [
       item('models', Icons.tune_rounded, 'Models & providers'),
       item('memory', Icons.person_outline, 'Personalisation'),
+      item('tools', Icons.auto_awesome_outlined, 'Chat tools', sub: 'Studio and to-do suggestions'),
       const _ThemeEntry(sheet: true),
       Divider(height: 16, color: v.hairline),
       item('server', Icons.dns_outlined, 'Server & updates'),

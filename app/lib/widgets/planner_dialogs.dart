@@ -105,6 +105,57 @@ Future<PlannerItem?> editPlannerItem(BuildContext context, PlannerStore store, P
   }
 }
 
+/// "Remind me": a date and time for a reminder (2.0.0). The server pushes it through ntfy when that's set up;
+/// the app shows it on the home screen either way.
+class _ReminderRow extends StatelessWidget {
+  final PlannerItem item;
+  final VoidCallback onChanged;
+  const _ReminderRow({required this.item, required this.onChanged});
+
+  Future<void> _pick(BuildContext context) async {
+    final now = DateTime.now();
+    final due = item.dueAt;
+    final suggested = item.remindAt ??
+        (due != null && due.isAfter(now.add(const Duration(days: 1)))
+            ? DateTime(due.year, due.month, due.day - 1, 9)
+            : now.add(const Duration(hours: 1)));
+    final d = await showDatePicker(
+        context: context, initialDate: suggested, firstDate: DateTime(now.year - 1), lastDate: DateTime(2100));
+    if (d == null || !context.mounted) return;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(suggested));
+    if (t == null) return;
+    item.remindAt = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+    onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    final r = item.remindAt;
+    return Row(children: [
+      SizedBox(width: 64, child: Text('Remind', style: vText(14, 20, color: v.textMuted))),
+      Expanded(
+        child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          OutlinedButton.icon(
+            onPressed: () => _pick(context),
+            icon: Icon(r == null ? Icons.notifications_none_rounded : Icons.notifications_active_rounded, size: 16),
+            label: Text(r == null ? 'Add a reminder' : DateFormat('EEE d MMM, HH:mm').format(r)),
+          ),
+          if (r != null)
+            IconButton(
+              tooltip: 'No reminder',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () {
+                item.remindAt = null;
+                onChanged();
+              },
+            ),
+        ]),
+      ),
+    ]);
+  }
+}
+
 class _ItemForm extends StatefulWidget {
   final PlannerStore store;
   final PlannerItem item;
@@ -230,6 +281,7 @@ class _ItemFormState extends State<_ItemForm> {
           }
         }),
       ),
+      _ReminderRow(item: i, onChanged: () => setState(() {})),
       const SizedBox(height: 8),
       Text('Priority', style: vText(14, 20, color: v.textMuted)),
       const SizedBox(height: 8),

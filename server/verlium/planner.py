@@ -26,7 +26,7 @@ log = logging.getLogger("verlium.planner")
 
 KINDS = ("task", "assignment", "exam", "event", "class", "holiday", "term")
 ITEM_COLS = ("id, notebook_id, parent_id, kind, title, notes, due_at, end_at, all_day, status, done_at, priority, "
-             "effort_min, weight, origin, feed_id, created_at, updated_at")
+             "effort_min, weight, origin, feed_id, remind_at, reminded_at, created_at, updated_at")
 FEED_COLS = "id, name, url, notebook_id, kind, last_synced, last_error, item_count, created_at"
 MAX_CAPTURE_CHARS = 60_000
 FEED_PAST_DAYS = 30
@@ -98,6 +98,8 @@ def row_out(row: dict[str, Any]) -> dict[str, Any]:
     out["due_at"] = fmt_when(row.get("due_at"), all_day)
     out["end_at"] = fmt_when(row.get("end_at"), all_day)
     out["done_at"] = fmt_when(row.get("done_at"), False)
+    out["remind_at"] = fmt_when(row.get("remind_at"), False)
+    out["reminded_at"] = fmt_when(row.get("reminded_at"), False)
     return out
 
 
@@ -411,3 +413,54 @@ async def feed_loop() -> None:
         except Exception:
             log.exception("calendar feed loop")
         await asyncio.sleep(30 * 60)
+
+
+# ---- reminders (2.0.0) -------------------------------------------------------------------------------------
+
+REMIND_EVERY_S = 60
+
+
+async def due_reminders(limit: int = 20) -> list[dict[str, Any]]:
+    """Open items whose reminder time has passed and that haven't been reminded yet."""
+    rows = await db.fetch_all(
+        f"SELECT {ITEM_COLS} FROM planner_items WHERE deleted = 0 AND status = 'open' AND reminded_at IS NULL "
+        "AND remind_at IS NOT NULL AND remind_at <= :now ORDER BY remind_at FETCH FIRST :n ROWS ONLY",
+        {"now": datetime.now(timezone.utc).replace(tzinfo=None), "n": limit})
+    return [row_out(r) for r in rows]
+
+
+async def mark_reminded(item_id: str) -> None:
+    await db.execute("UPDATE planner_items SET reminded_at = :t WHERE id = :id",
+                     {"t": datetime.now(timezone.utc).replace(tzinfo=None), "id": item_id})
+
+
+async def _push(url: str, item: dict[str, Any]) -> bool:
+    """One ntfy notification (https://docs.ntfy.sh/publish/). The topic URL comes from VERLIUM_NTFY_URL."""
+    body = item["title"]
+    if item.get("due_at"):
+        body += f" (due {item['due_at']})"
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(url, content=body.encode(), headers={"Title": "Verlium reminder", "Tags": "bell"})
+        return r.status_code < 300
+    except httpx.HTTPError as e:
+        log.warning("reminder push failed: %s", e)
+        return False
+
+
+async def reminder_loop() -> None:
+    """Every minute: push due reminders through ntfy when it's set up. Without ntfy the app shows them (GET
+    /planner/reminders) and marks them seen, so the server never drops one the user hasn't been shown."""
+    from .config import get_settings
+
+    await asyncio.sleep(30)
+    while True:
+        try:
+            url = getattr(get_settings(), "ntfy_url", "") or ""
+            if url:
+                for item in await due_reminders():
+                    if await _push(url, item):
+                        await mark_reminded(item["id"])
+        except Exception:
+            log.exception("reminder loop")
+        await asyncio.sleep(REMIND_EVERY_S)

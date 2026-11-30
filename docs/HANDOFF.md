@@ -145,6 +145,8 @@ Planner (step 1) is built on both sides. It has not yet run against the real dat
 | Server self-update | `GET/POST /api/system/update` + `infra/verlium-update.path`/`.service`: the app prompts, the VPS pulls from GitHub and restarts |
 | App builds | `.github/workflows/build-apps.yml` publishes APK + Windows installer as a release on each app change; `tests.yml` runs both test suites |
 | App updates | `app/lib/state/updates.dart`: checks the latest release; Windows installs silently, Android opens the APK |
+| 2.0.0: chat actions | Started: `server/verlium/chat_actions.py` gives the chat `suggest_studio` (Auto/Off: makes a requested Studio output, or offers one) and `suggest_tasks` (proposes planner items with reminders; the user adds them). Actions are stored in `chat_messages.actions` and streamed as SSE `action`; the app's cards are `widgets/chat_action_cards.dart`, the setting is Settings → Chat tools (`/api/settings/chat-tools`). Still to do from step 2: adding sources and notes from the chat, a per-tool "always allow", and a structured-block fallback for models without tool calling |
+| 2.0.0: reminders | `planner_items.remind_at`; `planner.reminder_loop()` pushes due ones to `VERLIUM_NTFY_URL` when set; the app shows the rest on the home screen (`GET /planner/reminders`, `POST /planner/items/{id}/reminded`) |
 | Phase 2: chat style | Done in code (see `docs/CHAT_STYLE_PLAN.md` "Status"): prompt, text layout, native `matrix`/`compare`/`flow` visuals, the widget kit, the `check_maths` tool. Not yet tried against a real model |
 
 Not done for the planner: an end-to-end run against Oracle, Android "share to Verlium" into the capture

@@ -371,7 +371,8 @@ class NotebookStore extends ChangeNotifier {
             history: history,
             reasoningEffort: reasoningEffort,
             attachmentIds: [for (final a in atts) a.id],
-            replaceFrom: incognito ? null : replaceFrom)
+            replaceFrom: incognito ? null : replaceFrom,
+            now: localNowIso())
         .listen(
       (e) {
         switch (e.type) {
@@ -389,6 +390,10 @@ class NotebookStore extends ChangeNotifier {
             answer.content += e.data['text'] as String;
           case 'replace': // the server dropped text written before a tool call
             answer.content = e.data['text'] as String;
+          case 'action': // a Studio or planner card (2.0.0); a Studio output it already started shows up too
+            final a = ChatAction.fromJson(e.data);
+            answer.actions.add(a);
+            if (a.outputId != null) _reloadOutputs();
           case 'done':
             final done = ChatMessage.fromJson({...e.data, 'role': 'assistant'});
             done.thoughtFor = answer.thoughtFor;
@@ -508,6 +513,48 @@ class NotebookStore extends ChangeNotifier {
     openNote = n;
     openOutput = null;
     notifyListeners();
+  }
+
+  // ---- chat actions (2.0.0) ---------------------------------------------------
+  Future<void> _reloadOutputs() async {
+    try {
+      outputs = [for (final o in await Api.I.get('/notebooks/$id/studio')) StudioOutput.fromJson(o)];
+      _schedulePoll();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _saveAction(ChatMessage m, ChatAction a) async {
+    if (incognito || m.id == 'pending') return; // not stored on the server
+    try {
+      await Api.I.patch('/messages/${m.id}/actions/${a.id}', {
+        'status': a.status,
+        'output_id': ?a.outputId,
+        if (a.kind == 'tasks') 'item_ids': a.itemIds,
+      });
+    } catch (_) {} // the card already changed; the server copy is only for reopening the chat
+  }
+
+  /// Make the suggested Studio output, or add the chosen planner items ([items]; all of them by default).
+  Future<void> acceptAction(ChatMessage m, ChatAction a, {List<Map<String, dynamic>>? items}) async {
+    if (a.kind == 'studio') {
+      await generate(a.type, prompt: a.focus, options: a.options);
+      a.outputId = outputs.firstOrNull?.id;
+    } else {
+      final r = await Api.I.post('/planner/items/bulk', {
+        'items': [for (final i in items ?? a.items) {...i, 'origin': 'chat'}],
+      }) as List;
+      a.itemIds = [for (final j in r) (j as Map)['id'].toString()];
+    }
+    a.status = 'accepted';
+    notifyListeners();
+    await _saveAction(m, a);
+  }
+
+  Future<void> dismissAction(ChatMessage m, ChatAction a) async {
+    a.status = 'dismissed';
+    notifyListeners();
+    await _saveAction(m, a);
   }
 
   // ---- studio ----------------------------------------------------------------

@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api.dart';
 import '../screens/connect_screen.dart';
@@ -8,16 +6,10 @@ import '../screens/home_screen.dart';
 import '../state/updates.dart';
 import '../theme.dart';
 import 'common.dart';
-import 'markdown.dart';
-
-const _changelogUrl = 'https://raw.githubusercontent.com/vendouple/Verlium/main/CHANGELOG.md';
-const _releasesUrl = 'https://github.com/vendouple/Verlium/releases';
+import 'whats_new.dart';
 
 Future<void> showServerSettings(BuildContext context) =>
     showDialog(context: context, builder: (_) => const ServerSettingsDialog());
-
-Future<void> showChangelog(BuildContext context) =>
-    showDialog(context: context, builder: (_) => const ChangelogDialog());
 
 /// Server address, connection status, server updates and the changelog. App updates live in the ⚙ menu.
 class ServerSettingsDialog extends StatefulWidget {
@@ -224,9 +216,9 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
                       ),
                       if (server != null && server.available && server.updatable)
                         FilledButton.icon(
-                          onPressed: u.serverUpdating ? null : u.updateServer,
+                          onPressed: u.serverUpdating ? null : () => showServerUpdate(context),
                           icon: const Icon(Icons.dns_outlined, size: 18),
-                          label: Text(u.serverUpdating ? 'Updating server…' : 'Update server'),
+                          label: Text(u.serverUpdating ? 'Updating server…' : 'Update server…'),
                         ),
                       OutlinedButton.icon(
                         onPressed: () => showChangelog(context),
@@ -242,60 +234,6 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
         ),
       ),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
-    );
-  }
-}
-
-/// CHANGELOG.md from GitHub's main branch, so it also shows what an available update brings.
-class ChangelogDialog extends StatefulWidget {
-  const ChangelogDialog({super.key});
-
-  @override
-  State<ChangelogDialog> createState() => _ChangelogDialogState();
-}
-
-class _ChangelogDialogState extends State<ChangelogDialog> {
-  late final Future<String> _text = _load();
-
-  static Future<String> _load() async {
-    final r = await http.get(Uri.parse(_changelogUrl)).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw Exception('GitHub returned ${r.statusCode}');
-    // Drop the file's own "# Changelog" title: the dialog has one.
-    return r.body.replaceFirst(RegExp(r'^# .*\n+'), '');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final v = context.v;
-    return AlertDialog(
-      title: const Text("What's new"),
-      content: SizedBox(
-        width: 560,
-        height: 520,
-        child: FutureBuilder<String>(
-          future: _text,
-          builder: (context, snap) {
-            if (snap.hasError) {
-              return Center(
-                child: Text(
-                  "Couldn't load the changelog (${snap.error}).",
-                  textAlign: TextAlign.center,
-                  style: vText(14, 20, color: v.textMuted),
-                ),
-              );
-            }
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            return SingleChildScrollView(child: VMarkdown(data: snap.data!, fontSize: 14, lineHeight: 22));
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => launchUrl(Uri.parse(_releasesUrl), mode: LaunchMode.externalApplication),
-          child: const Text('All releases'),
-        ),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
-      ],
     );
   }
 }

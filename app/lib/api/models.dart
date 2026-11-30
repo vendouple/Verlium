@@ -100,6 +100,36 @@ class ChatStep {
         note = j['note'] as String?;
 }
 
+/// Something the chat model offered or did with a tool call (2.0.0): a Studio output (`kind` "studio") or planner
+/// items to add (`kind` "tasks"). The user accepts or dismisses it from a card under the answer.
+class ChatAction {
+  final String id, kind;
+  String status; // proposed | accepted | dismissed
+  final String type, title, focus, reason;
+  final Map<String, dynamic> options;
+  final bool requested;
+  String? outputId, error;
+  final List<Map<String, dynamic>> items; // tasks: API-shaped planner items
+  List<String> itemIds;
+
+  ChatAction.fromJson(Map<String, dynamic> j)
+      : id = j['id']?.toString() ?? '',
+        kind = j['kind']?.toString() ?? '',
+        status = j['status']?.toString() ?? 'proposed',
+        type = j['type']?.toString() ?? '',
+        title = j['title']?.toString() ?? '',
+        focus = j['focus']?.toString() ?? '',
+        reason = j['reason']?.toString() ?? '',
+        options = Map<String, dynamic>.from(j['options'] ?? const {}),
+        requested = j['requested'] == true,
+        outputId = j['output_id'] as String?,
+        error = j['error'] as String?,
+        items = [for (final i in (j['items'] ?? const [])) Map<String, dynamic>.from(i)],
+        itemIds = [for (final i in (j['item_ids'] ?? const [])) i.toString()];
+
+  bool get open => status == 'proposed';
+}
+
 class ChatMessage {
   final String id;
   final String role;
@@ -108,6 +138,7 @@ class ChatMessage {
   List<Citation> citations;
   List<ChatStep> steps;
   List<ChatAttachment> attachments;
+  List<ChatAction> actions;
   final DateTime createdAt;
   bool streaming;
   String? error;
@@ -129,6 +160,7 @@ class ChatMessage {
     DateTime? createdAt,
     this.streaming = false,
   })  : steps = steps ?? [],
+        actions = [],
         createdAt = createdAt ?? DateTime.now();
 
   ChatMessage.fromJson(Map<String, dynamic> j)
@@ -141,6 +173,7 @@ class ChatMessage {
         attachments = [
           for (final a in (j['attachments'] ?? const [])) ChatAttachment.fromJson(Map<String, dynamic>.from(a))
         ],
+        actions = [for (final a in (j['actions'] ?? const [])) ChatAction.fromJson(Map<String, dynamic>.from(a))],
         createdAt = _dt(j['created_at']) ?? DateTime.now(),
         summary = j['summary'] as String?,
         streaming = false;
@@ -269,6 +302,9 @@ class PlannerItem {
   String? notebookId, parentId, notes, weight, feedId;
   String kind, title, status, origin;
   DateTime? dueAt, endAt, doneAt;
+
+  /// When to remind the user (2.0.0); [remindedAt] is set once the reminder went out.
+  DateTime? remindAt, remindedAt;
   bool allDay;
   int priority;
   int? effortMin;
@@ -289,6 +325,7 @@ class PlannerItem {
     this.effortMin,
     this.weight,
     this.origin = 'manual',
+    this.remindAt,
   })  : createdAt = null,
         feedId = null;
 
@@ -309,6 +346,8 @@ class PlannerItem {
         weight = j['weight'],
         origin = j['origin'] ?? 'manual',
         feedId = j['feed_id'],
+        remindAt = plannerDate(j['remind_at']),
+        remindedAt = plannerDate(j['reminded_at']),
         createdAt = _dt(j['created_at']);
 
   bool get done => status == 'done';
@@ -330,6 +369,7 @@ class PlannerItem {
         'priority': priority,
         'effort_min': effortMin,
         'weight': weight,
+        'remind_at': plannerApiDate(remindAt, false),
         'origin': origin,
       };
 }

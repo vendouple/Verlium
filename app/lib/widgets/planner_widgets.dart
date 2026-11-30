@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -524,6 +526,95 @@ class DueSoonStrip extends StatelessWidget {
             child: Text('+${soon.length - 5} more', style: vText(13, 18, color: v.textMuted)),
           ),
       ]),
+    );
+  }
+}
+
+
+/// Home-screen reminders (2.0.0): planner items whose reminder time has come. Checks every minute while it's on
+/// screen; "Got it" marks one as shown, "Done" ticks it off.
+class RemindersCard extends StatefulWidget {
+  final PlannerStore store;
+  const RemindersCard({super.key, required this.store});
+
+  @override
+  State<RemindersCard> createState() => _RemindersCardState();
+}
+
+class _RemindersCardState extends State<RemindersCard> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadReminders();
+    _timer = Timer.periodic(const Duration(minutes: 1), (_) => widget.store.loadReminders());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = context.v;
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final list = widget.store.reminders;
+        return AnimatedSize(
+          duration: VMotion.medium,
+          curve: VMotion.effects,
+          alignment: Alignment.topCenter,
+          child: list.isEmpty
+              ? const SizedBox(width: double.infinity)
+              : Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+                  decoration: BoxDecoration(color: v.amberFill, borderRadius: BorderRadius.circular(28)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      ExpressiveBadge(icon: Icons.notifications_active_rounded, color: v.amber, size: 40),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(list.length == 1 ? 'Reminder' : '${list.length} reminders',
+                            style: vDisplay(18, 24, color: v.textTitle)),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    for (final r in list)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(children: [
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(r.title, style: vText(15, 20, weight: FontWeight.w600, color: v.textStrong)),
+                              if (r.dueAt != null)
+                                Text(
+                                    'Due ${r.allDay ? DateFormat('EEE d MMM').format(r.dueAt!) : DateFormat('EEE d MMM, HH:mm').format(r.dueAt!)}',
+                                    style: vText(12, 16, color: v.text)),
+                            ]),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await widget.store.toggleDone(r);
+                              await widget.store.dismissReminder(r);
+                            },
+                            child: const Text('Done'),
+                          ),
+                          FilledButton.tonal(
+                            onPressed: () => widget.store.dismissReminder(r),
+                            child: const Text('Got it'),
+                          ),
+                        ]),
+                      ),
+                  ]),
+                ),
+        );
+      },
     );
   }
 }

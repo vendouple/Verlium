@@ -366,3 +366,16 @@ ALTER TABLE memories ADD (embed_model VARCHAR2(300))
 -- on an assistant message, one or two sentences on what the answer covered (prompt rail hover card).
 ALTER TABLE chat_messages ADD (summary VARCHAR2(1000))
 /
+
+-- 2.0.0 chat actions: Studio outputs and planner items the chat model offered or made (chat_actions.py),
+-- each {id, kind, status, ...}. The app accepts or dismisses them with PATCH /messages/{mid}/actions/{aid}.
+ALTER TABLE chat_messages ADD (actions JSON)
+/
+
+-- 2.0.0 reminders: when to remind the user about a planner item, and when the reminder went out.
+ALTER TABLE planner_items ADD (remind_at TIMESTAMP)
+/
+ALTER TABLE planner_items ADD (reminded_at TIMESTAMP)
+/
+CREATE INDEX planner_remind_idx ON planner_items(deleted, reminded_at, remind_at)
+/

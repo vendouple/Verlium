@@ -10,6 +10,9 @@ class PlannerStore extends ChangeNotifier {
   List<PlannerItem> items = [];
   List<Notebook> courses = [];
   List<CalendarFeed> feeds = [];
+
+  /// Reminders that are due and haven't been shown or pushed yet (2.0.0).
+  List<PlannerItem> reminders = [];
   bool loading = false;
   String? error;
 
@@ -26,6 +29,23 @@ class PlannerStore extends ChangeNotifier {
     }
     loading = false;
     notifyListeners();
+  }
+
+  /// Due reminders from the server. Servers before 2.0.0 have none.
+  Future<void> loadReminders() async {
+    try {
+      reminders = [for (final j in await Api.I.get('/planner/reminders') as List) PlannerItem.fromJson(j)];
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// "Got it" on a reminder: the server marks it as shown so it doesn't come back.
+  Future<void> dismissReminder(PlannerItem item) async {
+    reminders.removeWhere((r) => r.id == item.id);
+    notifyListeners();
+    try {
+      await Api.I.post('/planner/items/${item.id}/reminded', const {});
+    } catch (_) {}
   }
 
   Notebook? course(String? id) => id == null ? null : courses.where((c) => c.id == id).firstOrNull;

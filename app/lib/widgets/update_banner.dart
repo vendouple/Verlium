@@ -4,6 +4,7 @@ import '../state/compat.dart';
 import '../state/updates.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'whats_new.dart';
 
 /// Home-screen cards for an app/server mismatch, a new app build and a server update. Update cards can be
 /// dismissed until the next check; the mismatch card (read-only or incompatible) stays until
@@ -21,8 +22,11 @@ class _UpdateBannersState extends State<UpdateBanners> {
   @override
   void initState() {
     super.initState();
-    Updates.I.check();
     Compat.I.check();
+    // 2.0.0: a new version opens its "what's new" popup (desktop) or drawer (phone) once on its own.
+    Updates.I.check().then((_) {
+      if (mounted) promptUpdatesOnce(context);
+    });
   }
 
   @override
@@ -60,10 +64,10 @@ class _UpdateBannersState extends State<UpdateBanners> {
               _Card(
                 icon: Icons.system_update_alt_rounded,
                 title: 'Verlium ${u.app!.label} is available',
-                body: 'You have $appVersion.${u.installing ? ' Downloading and installing…' : ''}',
+                body: 'You have $appVersion.${u.installing ? ' Downloading and installing…' : ' See what changes.'}',
                 busy: u.installing,
-                action: Theme.of(context).platform == TargetPlatform.android ? 'Download' : 'Update and restart',
-                onAction: u.installApp,
+                action: "What's new",
+                onAction: () => showAppUpdate(context),
                 onDismiss: () => setState(() => _hideApp = true),
               ),
             if (server != null && server.available && !_hideServer)
@@ -77,17 +81,8 @@ class _UpdateBannersState extends State<UpdateBanners> {
                   if (u.serverUpdating) 'Updating; the server restarts and is back in about a minute…',
                 ].join(' '),
                 busy: u.serverUpdating,
-                action: server.updatable ? 'Update server' : null,
-                onAction: () async {
-                  if (await confirm(context,
-                      title: 'Update the server?',
-                      body: 'The VPS pulls the latest code from GitHub, installs it and restarts. Chats in progress '
-                          'are interrupted for about a minute.',
-                      action: 'Update')) {
-                    await u.updateServer();
-                    if (context.mounted) toast(context, u.error ?? 'Server updated', level: u.error == null ? 'success' : 'error');
-                  }
-                },
+                action: server.updatable ? 'Update server…' : "What's new",
+                onAction: () => showServerUpdate(context),
                 onDismiss: () => setState(() => _hideServer = true),
               ),
             if (u.error != null && !u.installing && !u.serverUpdating)
@@ -118,14 +113,14 @@ class _Card extends StatelessWidget {
     final v = context.v;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-      decoration: BoxDecoration(color: v.sourceGuide, borderRadius: BorderRadius.circular(24)),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      decoration: BoxDecoration(color: v.sourceGuide, borderRadius: BorderRadius.circular(28)),
       child: Row(children: [
-        Icon(icon, color: v.link),
+        ExpressiveBadge(icon: icon, color: v.link, size: 44),
         const SizedBox(width: 16),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: vText(15, 20, weight: FontWeight.w600, color: v.textTitle)),
+            Text(title, style: vDisplay(16, 22, color: v.textTitle)),
             const SizedBox(height: 2),
             Text(body, style: vText(13, 18, color: v.text)),
           ]),

@@ -18,7 +18,7 @@ router = APIRouter(prefix="/planner", tags=["planner"])
 
 MAX_CAPTURE_FILE = 50 * 1024 * 1024
 EDITABLE = ("notebook_id", "parent_id", "kind", "title", "notes", "due_at", "end_at", "all_day", "status",
-            "priority", "effort_min", "weight")
+            "priority", "effort_min", "weight", "remind_at")
 
 
 class ItemIn(BaseModel):
@@ -35,6 +35,7 @@ class ItemIn(BaseModel):
     priority: int = 0
     effort_min: int | None = None
     weight: str | None = None
+    remind_at: str | None = None  # ISO datetime; offset-less is UTC
     origin: str = "manual"
 
 
@@ -51,6 +52,7 @@ class ItemPatch(BaseModel):
     priority: int | None = None
     effort_min: int | None = None
     weight: str | None = None
+    remind_at: str | None = None
 
 
 class BulkIn(BaseModel):
@@ -91,6 +93,7 @@ def _item_params(body: ItemIn) -> dict[str, Any]:
     all_day = due_all_day if body.all_day is None else body.all_day
     if end is not None and due is not None and end < due:
         end = None
+    remind, _ = _when(body.remind_at, "remind_at")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     return {
         "id": body.id or db.new_id(), "nb": body.notebook_id, "p": body.parent_id, "k": body.kind,
@@ -98,12 +101,13 @@ def _item_params(body: ItemIn) -> dict[str, Any]:
         "s": body.status, "da": now if body.status == "done" else None,
         "pr": max(0, min(3, body.priority)), "ef": body.effort_min, "w": (body.weight or None) and body.weight[:100],
         "o": body.origin if body.origin in ("manual", "capture", "plan", "feed", "chat") else "manual",
+        "r": remind,
     }
 
 
 INSERT = ("INSERT INTO planner_items (id, notebook_id, parent_id, kind, title, notes, due_at, end_at, all_day, "
-          "status, done_at, priority, effort_min, weight, origin) "
-          "VALUES (:id, :nb, :p, :k, :t, :n, :d, :e, :a, :s, :da, :pr, :ef, :w, :o)")
+          "status, done_at, priority, effort_min, weight, origin, remind_at) "
+          "VALUES (:id, :nb, :p, :k, :t, :n, :d, :e, :a, :s, :da, :pr, :ef, :w, :o, :r)")
 
 
 async def _get(item_id: str) -> dict[str, Any]:
@@ -175,7 +179,11 @@ async def update_item(item_id: str, body: ItemPatch):
     for k, v in fields.items():
         if k not in EDITABLE:
             continue
-        if k in ("due_at", "end_at"):
+        if k == "remind_at":
+            sets[k], _ = _when(v, k)
+            if sets[k] != old.get("remind_at"):
+                sets["reminded_at"] = None  # a new reminder time fires again
+        elif k in ("due_at", "end_at"):
             dt, all_day = _when(v, k)
             sets[k] = dt
             if k == "due_at" and "all_day" not in fields:
@@ -199,6 +207,19 @@ async def update_item(item_id: str, body: ItemPatch):
         await db.execute(f"UPDATE planner_items SET {', '.join(f'{k} = :{k}' for k in sets)} WHERE id = :id",
                          {**sets, "id": item_id})
     return planner.row_out(await _get(item_id))
+
+
+@router.get("/reminders")
+async def reminders():
+    """Reminders that are due and haven't gone out (no ntfy, or the push failed). The app shows them."""
+    return await planner.due_reminders()
+
+
+@router.post("/items/{item_id}/reminded")
+async def reminded(item_id: str):
+    await _get(item_id)
+    await planner.mark_reminded(item_id)
+    return {"ok": True}
 
 
 @router.delete("/items/{item_id}")

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     secret_key: str = ""
     data_dir: Path = Path("./data")
     worker_concurrency: int = 3  # background jobs at once; use 1 on a 1 GB server
+    ntfy_url: str = ""  # e.g. https://ntfy.example.com/verlium-xyz: planner reminders are pushed here (2.0.0)
 
     # Ingestion
     chunk_chars: int = 1200

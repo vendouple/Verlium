@@ -13,6 +13,7 @@ import '../state/notebook_store.dart';
 import '../theme.dart';
 import 'activity_glyphs.dart';
 import 'add_sources_dialog.dart';
+import 'chat_action_cards.dart';
 import 'chat_attachments.dart';
 import 'chat_extras.dart';
 import 'common.dart';
@@ -754,6 +755,7 @@ class _ChatPanelState extends State<ChatPanel> {
                 ],
               ),
             ),
+          if (m.actions.isNotEmpty) ChatActionCards(store: store, message: m),
           if (!m.streaming && m.content.isNotEmpty)
             _Actions(
               onSave: () => _saveToNote(m.content, m.citations),

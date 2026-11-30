@@ -9,13 +9,14 @@ from fastapi import APIRouter, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import attachments, blobs, compat, db, mathcheck, memory, rag, turns, worker
+from .. import attachments, blobs, chat_actions, compat, db, mathcheck, memory, planner, rag, turns, worker
 from ..providers import ProviderError, require_role
 from .notebooks import get_or_404
 
 router = APIRouter(tags=["chat"])
 
-MSG_COLS = "id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, summary, created_at"
+MSG_COLS = ("id, notebook_id, thread_id, role, content, citations, thinking, steps, attachments, summary, actions, "
+            "created_at")
 THREAD_COLS = "id, notebook_id, title, summary, created_at, updated_at"
 # Optional request parameters a chat model's provider rejected, per model id: they're left out from then on.
 REJECTED: dict[str, set[str]] = {}
@@ -66,6 +67,13 @@ class AskIn(BaseModel):
     attachment_ids: list[str] = []        # images / videos uploaded via POST /notebooks/{nid}/attachments
     replace_from: str | None = None       # editing: this user message and everything after it is dropped first
     aside: bool = False                   # "ask about this" side chat: incognito, no turn summary
+    now: str | None = None                # the app's local time with offset (2.0.0): dates for planner suggestions
+
+
+class ActionPatch(BaseModel):
+    status: str                           # accepted | dismissed
+    output_id: str | None = None          # the Studio output the app created for an accepted suggestion
+    item_ids: list[str] | None = None     # the planner items it added
 
 
 class ThreadPatch(BaseModel):
@@ -155,10 +163,10 @@ async def branch_thread(tid: str, body: BranchIn):
     for m in msgs[:end + 1]:  # one by one: JSON columns are NULL on some rows, which a batch bind can't mix
         await db.execute(
             "INSERT INTO chat_messages (id, notebook_id, thread_id, role, content, citations, thinking, steps, "
-            "attachments, summary, created_at) VALUES (:id, :nb, :t, :r, :c, :cit, :th, :st, :a, :su, :ca)",
+            "attachments, summary, actions, created_at) VALUES (:id, :nb, :t, :r, :c, :cit, :th, :st, :a, :su, :ac, :ca)",
             {"id": db.new_id(), "nb": m["notebook_id"], "t": new, "r": m["role"], "c": m["content"],
              "cit": m["citations"], "th": m["thinking"], "st": m["steps"], "a": m["attachments"],
-             "su": m["summary"], "ca": m["created_at"]})
+             "su": m["summary"], "ac": m.get("actions"), "ca": m["created_at"]})
     return await db.fetch_one(f"SELECT {THREAD_COLS}, :n message_count FROM chat_threads WHERE id=:id",
                               {"id": new, "n": end + 1})
 
@@ -258,6 +266,16 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
     verbosity = cfg.params.get("verbosity") or "high"
     rejected = REJECTED.setdefault(cfg.model_id, set())
     cards = compat.app_at_least(x_verlium_app, "1.4.0")  # older apps would show ```card blocks as code
+    # Chat actions (2.0.0): Studio and planner suggestions, shown as cards. Older apps can't show the cards, side
+    # chats stay plain answers, and Settings → Chat tools can turn either off.
+    tool_settings = await chat_actions.get_settings()
+    action_tools = [] if body.aside or not compat.app_at_least(x_verlium_app, "2.0.0") else \
+        chat_actions.tools_for(tool_settings, bool(sids))
+    extra_system = "\n\n".join(filter(None, [
+        await chat_actions.planner_context(body.now, nid) if any(
+            t["function"]["name"] == "suggest_tasks" for t in action_tools) else "",
+        chat_actions.tools_prompt(action_tools)]))
+    actions: list[dict] = []
 
     async def stream():
         yield sse("start", {"user_message_id": user_id, "thread_id": thread_id, "incognito": body.incognito})
@@ -288,11 +306,13 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
         while True:
             messages = rag.build_messages(cfg, nb["chat_config"], hist, question, chunks, personal,
                                           images=images, attachment_text=att_text, cards=cards) + extra
+            if extra_system and use_tools:
+                messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + extra_system}
             round_start, calls = len(text_parts), None
             left_out = rejected | {name for name, _ in tried}
             sent = {k: v for k, v in {"reasoning_effort": effort, "verbosity": verbosity,
                                       "stream_options": {"include_usage": True},
-                                      "tools": [mathcheck.TOOL] if use_tools else None}.items()
+                                      "tools": [mathcheck.TOOL, *action_tools] if use_tools else None}.items()
                     if v is not None and k not in left_out}
             stats = {}
             try:
@@ -352,6 +372,11 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
                     result, st = await mathcheck.run_checks(c["arguments"])
                     steps.append(st)
                     yield sse("step", st)
+                elif c["name"] in chat_actions.NAMES:
+                    action, result = await _run_action(nid, c, actions, tool_settings, body.now, sids)
+                    if action:
+                        actions.append(action)
+                        yield sse("action", action)
                 else:
                     result = f"Unknown tool {c['name']!r}."
                 extra.append({"role": "tool", "tool_call_id": c["id"], "content": result})
@@ -372,12 +397,13 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
         mid = db.new_id()
         if not body.incognito:
             await db.execute(
-                "INSERT INTO chat_messages (id, notebook_id, thread_id, role, content, citations, thinking, steps) "
-                "VALUES (:id, :nb, :t, 'assistant', :c, :cit, :th, :st)",
-                {"id": mid, "nb": nid, "t": thread_id, "c": text, "cit": cites, "th": thinking, "st": steps})
+                "INSERT INTO chat_messages (id, notebook_id, thread_id, role, content, citations, thinking, steps, "
+                "actions) VALUES (:id, :nb, :t, 'assistant', :c, :cit, :th, :st, :ac)",
+                {"id": mid, "nb": nid, "t": thread_id, "c": text, "cit": cites, "th": thinking, "st": steps,
+                 "ac": actions or None})
             await db.execute("UPDATE chat_threads SET summary = NULL WHERE id=:id", {"id": thread_id})
         yield sse("done", {"id": mid, "thread_id": thread_id, "content": text, "citations": cites,
-                           "thinking": thinking, "steps": steps})
+                           "thinking": thinking, "steps": steps, "actions": actions})
         # After the answer: a short title for the request and a line on the answer (chat header, prompt rail).
         if body.aside or not text:
             return
@@ -397,6 +423,48 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _run_action(nid: str, call: dict, done: list[dict], settings: dict, now: str | None,
+                      sids: list[str]) -> tuple[dict | None, str]:
+    """One suggest_studio / suggest_tasks call -> (the action for the app, the tool result for the model)."""
+    name = call["name"]
+    kind = "studio" if name == "suggest_studio" else "tasks"
+    if any(a["kind"] == kind for a in done):
+        return None, f"You already called {name} in this answer; answer without calling it again."
+    args = chat_actions._args(call["arguments"])
+    if kind == "studio":
+        action = chat_actions.studio_action(args, settings)
+        if action and action["requested"]:
+            try:
+                action = await chat_actions.create_studio(nid, action, sids)
+            except HTTPException as e:
+                action = {**action, "error": str(e.detail)}
+            except Exception as e:  # never fail the answer over a Studio job
+                log.warning("couldn't start studio %s: %s", action["type"], e)
+                action = {**action, "error": "Couldn't start it"}
+    else:
+        action = chat_actions.tasks_action(args, now, await planner._courses(), nid)
+    return action, chat_actions.tool_result(action, name)
+
+
+@router.patch("/messages/{mid}/actions/{aid}")
+async def update_action(mid: str, aid: str, body: ActionPatch):
+    """The user accepted or dismissed a chat action card."""
+    if body.status not in ("accepted", "dismissed"):
+        raise HTTPException(400, "status must be accepted or dismissed")
+    row = await db.fetch_one("SELECT actions FROM chat_messages WHERE id=:id AND deleted=0", {"id": mid})
+    acts = (row or {}).get("actions") or []
+    hit = next((a for a in acts if a.get("id") == aid), None)
+    if not row or not hit:
+        raise HTTPException(404, "Action not found")
+    hit["status"] = body.status
+    if body.output_id:
+        hit["output_id"] = body.output_id
+    if body.item_ids is not None:
+        hit["item_ids"] = body.item_ids
+    await db.execute("UPDATE chat_messages SET actions=:a WHERE id=:id", {"a": acts, "id": mid})
+    return hit
 
 
 @router.get("/notebooks/{nid}/suggestions")

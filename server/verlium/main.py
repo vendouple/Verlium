@@ -23,6 +23,7 @@ async def lifespan(app: FastAPI):
     await db.open_pool()
     tasks = [asyncio.create_task(worker.run_forever(get_settings().worker_concurrency)),
              asyncio.create_task(planner.feed_loop()),
+             asyncio.create_task(planner.reminder_loop()),
              asyncio.create_task(system.auto_check_loop())]
     yield
     for task in tasks:

@@ -170,6 +170,7 @@ class Api {
     List<String> attachmentIds = const [],
     String? replaceFrom,
     bool aside = false,
+    String? now,
   }) async* {
     _guard('POST', '/notebooks/$notebookId/chat');
     final req = http.Request('POST', _u('/notebooks/$notebookId/chat'))
@@ -185,6 +186,7 @@ class Api {
         if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
         'replace_from': ?replaceFrom,
         if (aside) 'aside': true,
+        'now': ?now,
       });
     final resp = await _http.send(req);
     if (resp.statusCode >= 400) {

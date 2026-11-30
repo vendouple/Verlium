@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.0.0
+
+**Updates and What's new**
+- A new version now opens its own *What's new* once: a popup on Windows and a drawer on phones, with the notes
+  for every version since yours and the *Update and restart* (Windows) or *Download* (Android) button.
+- Server updates work the same way: a popup or drawer with the changes waiting on GitHub, what's new since the
+  server's version, and *Update server*. The home-screen cards stay; tapping them opens it again.
+- The changelog (Settings → What's new, and *Changelog* in Server & updates) is a drawer on phones and a popup on
+  desktop. The newest version is open; past versions are folded cards below it. Scrolling down to them, or
+  opening one, takes the drawer or popup full screen.
+- Release tags are now plain `v2.0.0` (no `-build.N`). Apps from 1.4.0 read them; 1.3.x apps need to update to
+  1.4.0 first.
+
+**Material 3 Expressive**
+- A more expressive look throughout: heavier, tighter headlines; larger, rounder shapes (dialogs, sheets, cards,
+  fields); buttons that morph from a pill to a rounded square while pressed; notebook cards that squish when
+  pressed and spring back; the wavy 2024 progress indicators and sliders; switches with a tick and cross; and a
+  fade-through page transition. Update, reminder and chat cards carry a springy scalloped icon badge.
+
+**Chat tools: Studio from the chat**
+- Ask the chat for a quiz, flashcards, a report or PDF, an infographic, slides, a mind map, a data table or an
+  audio or video overview and it starts it in Studio from the notebook's sources. A card under the answer shows
+  its progress and opens it when it's ready. A report is how you get a PDF: it exports to PDF.
+- When it would help (revising for a test, a long topic), the chat may also *suggest* one: a card with
+  *Create* and *Not now*. Nothing is made until you tap Create.
+- Settings → **Chat tools** → *Studio from the chat*: **Auto** (the default) or **Off**.
+
+**Chat tools: to-dos and reminders**
+- Mention work you have to do ("the lab report is due Friday", "remind me to review chapter 3 tomorrow") and
+  the chat offers to add it to your planner, with the date and a reminder. Pick the items you want and tap
+  *Add*; nothing is saved until you do.
+- The chat knows what's due in your planner over the next four weeks, so it can remind you of a deadline when
+  it's relevant and won't suggest something that's already there.
+- Planner items have a **Remind** time (in the editor). Due reminders show at the top of the home screen with
+  *Done* and *Got it*. With `VERLIUM_NTFY_URL` set on the server, they're also pushed to the ntfy app, so they
+  arrive with Verlium closed.
+- Settings → Chat tools → *To-do suggestions* turns this off.
+
+**Compatibility**
+- Server 2.0.0 adds fields and endpoints only, so 1.3.x and 1.4.x apps keep working with it (without the chat
+  cards). App 2.0.0 works with older servers too: Chat tools says the server needs updating, and there are no
+  reminders.
+- Run `python -m verlium.migrate` (deploy.sh does) for the new columns: `chat_messages.actions`,
+  `planner_items.remind_at` and `reminded_at`.
+
 ## 1.4.0
 
 **Answers like ChatGPT's**

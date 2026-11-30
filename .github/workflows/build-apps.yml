@@ -51,11 +51,16 @@ jobs:
             exit 1
           fi
           # The run number stays internal: Android's versionCode (must always go up) and a tie-breaker.
-          # Tags keep the -build.N suffix through 1.4.x because installed 1.3.x apps only recognise that form;
-          # 2.0.0 switches to plain v$name.
+          # Tags were v$name-build.N through 1.4.x (installed 1.3.x apps only recognise that form). From 2.0.0 they
+          # are plain v$name: 1.4.0 and newer read both.
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          echo "tag=v$name-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          major=${name%%.*}
+          if [ "$major" -ge 2 ]; then
+            echo "tag=v$name" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v$name-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
 
   android:
     needs: version

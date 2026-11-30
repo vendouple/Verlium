@@ -29,7 +29,8 @@ import re
 from fastapi import Header, HTTPException, Query, Request
 
 APPS: list[dict] = [
-    # 1.3.1 and 1.4.0 changed no API, so 1.3.0 apps still work fully.
+    # 1.3.1, 1.4.0 and 2.0.0 changed no API old apps use (2.0.0 only adds fields and endpoints), so 1.3.0 apps
+    # still work fully. They just get no chat action cards: the chat tools are only sent to 2.0.0 apps.
     {"from": "1.3.0", "to": None, "level": "full"},
 ]
 LEGACY_APP = "1.3.0"
