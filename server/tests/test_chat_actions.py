@@ -50,8 +50,8 @@ def test_tasks_action_dates_and_reminders():
 def test_tool_results_and_args():
     assert ca._args("not json") == {} and ca._args(json.dumps({"a": 1})) == {"a": 1}
     assert "isn't available" in ca.tool_result(None, "suggest_studio")
-    started = {"kind": "studio", "type": "quiz", "output_id": "o1"}
-    assert "Started" in ca.tool_result(started, "suggest_studio")
+    shown = ca.tool_result({"kind": "studio", "type": "quiz"}, "suggest_studio")
+    assert "Create" in shown and "only if they tap" in shown
     assert "2 item" in ca.tool_result({"kind": "tasks", "items": [{}, {}]}, "suggest_tasks")
 
 

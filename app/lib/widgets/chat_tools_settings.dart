@@ -98,9 +98,9 @@ class _ChatToolsSettingsState extends State<ChatToolsSettings> {
           Icons.auto_awesome_rounded,
           StudioType.quiz.tint(context),
           'Studio from the chat',
-          'Auto: ask for a quiz, flashcards, a report or PDF, an infographic, slides or a mind map and the chat '
-              'makes it in Studio. It can also suggest one when it would help you revise; you choose whether to '
-              'make it. Off: the chat never uses Studio.',
+          'Auto: the chat suggests a quiz, flashcards, a report or PDF, an infographic, slides or a mind map when '
+              'you ask for one or when it would help you revise. It shows a card, and nothing is made until you tap '
+              'Create. Off: the chat never suggests Studio outputs.',
           SizedBox(
             width: double.infinity,
             child: SegmentedButton<String>(

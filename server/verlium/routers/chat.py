@@ -434,15 +434,7 @@ async def _run_action(nid: str, call: dict, done: list[dict], settings: dict, no
         return None, f"You already called {name} in this answer; answer without calling it again."
     args = chat_actions._args(call["arguments"])
     if kind == "studio":
-        action = chat_actions.studio_action(args, settings)
-        if action and action["requested"]:
-            try:
-                action = await chat_actions.create_studio(nid, action, sids)
-            except HTTPException as e:
-                action = {**action, "error": str(e.detail)}
-            except Exception as e:  # never fail the answer over a Studio job
-                log.warning("couldn't start studio %s: %s", action["type"], e)
-                action = {**action, "error": "Couldn't start it"}
+        action = chat_actions.studio_action(args, settings)  # always a suggestion: made only when the user taps Create
     else:
         action = chat_actions.tasks_action(args, now, await planner._courses(), nid)
     return action, chat_actions.tool_result(action, name)

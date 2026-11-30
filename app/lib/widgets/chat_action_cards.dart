@@ -6,8 +6,8 @@ import '../state/notebook_store.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// Cards under an answer for what the chat offered or did with its tools (2.0.0): a Studio output to make (or
-/// one it already started because you asked), and to-dos or reminders to add to the planner.
+/// Cards under an answer for what the chat suggested with its tools (2.0.0): a Studio output to make, and to-dos
+/// or reminders to add to the planner. Nothing happens until the user taps Create or Add.
 class ChatActionCards extends StatelessWidget {
   final NotebookStore store;
   final ChatMessage message;
@@ -160,7 +160,7 @@ class _StudioCardState extends State<_StudioCard> {
     return _Shell(
       tint: tint,
       icon: type?.icon ?? Icons.auto_awesome_rounded,
-      eyebrow: 'Suggested · $label',
+      eyebrow: a.requested ? 'Ready to make · $label' : 'Suggested · $label',
       title: a.title,
       subtitle: [a.reason, if (a.focus.isNotEmpty && a.focus != a.reason) a.focus].where((s) => s.isNotEmpty).join('\n'),
       actions: [

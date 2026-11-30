@@ -20,12 +20,13 @@
   fade-through page transition. Update, reminder and chat cards carry a springy scalloped icon badge.
 
 **Chat tools: Studio from the chat**
-- Ask the chat for a quiz, flashcards, a report or PDF, an infographic, slides, a mind map, a data table or an
-  audio or video overview and it starts it in Studio from the notebook's sources. A card under the answer shows
-  its progress and opens it when it's ready. A report is how you get a PDF: it exports to PDF.
-- When it would help (revising for a test, a long topic), the chat may also *suggest* one: a card with
-  *Create* and *Not now*. Nothing is made until you tap Create.
-- Settings → **Chat tools** → *Studio from the chat*: **Auto** (the default) or **Off**.
+- The chat can suggest a quiz, flashcards, a report or PDF, an infographic, slides, a mind map, a data table or
+  an audio or video overview made from the notebook's sources: when you ask for one, or when it would help
+  (revising for a test, a long topic). It shows a card under the answer with *Create* and *Not now*; nothing is
+  made until you tap Create. The card then shows its progress and opens it when it's ready. A report is how you
+  get a PDF: it exports to PDF.
+- Settings → **Chat tools** → *Studio from the chat*: **Auto** (the default: it can suggest) or **Off** (it
+  never suggests).
 
 **Chat tools: to-dos and reminders**
 - Mention work you have to do ("the lab report is due Friday", "remind me to review chapter 3 tomorrow") and

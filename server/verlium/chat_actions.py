@@ -3,9 +3,10 @@
 Two tools, both governed by Settings → Chat tools (app_settings key "chat_tools"):
 
 - suggest_studio: a quiz, flashcards, report (also the way to get a PDF: a report exports to PDF), infographic,
-  mind map, slide deck, data table, audio or video overview made from the notebook's sources. Mode "auto": when
-  the user asked for it in so many words it is created straight away; when it's the model's own idea it is offered
-  as a card the user accepts or dismisses. Mode "off": the tool isn't sent.
+  mind map, slide deck, data table, audio or video overview made from the notebook's sources. Mode "auto": the
+  model may suggest one, whether the user asked for it or it would help; it is always a card the user accepts
+  (Create) or dismisses, and nothing is made until they accept. Mode "off": the tool isn't sent, so the chat
+  never suggests Studio outputs.
 - suggest_tasks: to-dos, deadlines, exams and reminders the model noticed in the conversation ("the lab report is
   due Friday"). Never saved on their own: the app shows them as a card with Add / Dismiss, the way capture
   proposals work. "on" or "off".
@@ -32,13 +33,13 @@ STUDIO_TOOL = {
     "function": {
         "name": "suggest_studio",
         "description": (
-            "Create, or offer to create, a Studio output from the notebook's sources: a quiz, flashcards, a report "
+            "Suggest a Studio output from the notebook's sources: a quiz, flashcards, a report "
             "(briefing, study guide, FAQ, timeline or custom; this is also how the user gets a PDF or document, since "
             "reports export to PDF), an infographic, a mind map, a slide deck, a data table, or an audio/video "
-            "overview. Set requested=true only when the user asked for this kind of thing in their message (\"make "
-            "me a quiz\", \"turn this into a PDF\"); it is then made straight away. Otherwise it is shown as a "
-            "suggestion they can accept: offer one at most, and only when it would clearly help (revising for a "
-            "test, a long topic worth a summary). Call it at most once per answer, then keep answering normally."),
+            "overview. The user sees a card and makes it with one tap; nothing is created until they do. Call it when "
+            "they ask for one of these (\"make me a quiz\", \"turn this into a PDF\"; set requested=true), or "
+            "when it would clearly help (revising for a test, a long topic worth a summary). Call it at most once "
+            "per answer, then keep answering normally."),
         "parameters": {
             "type": "object",
             "properties": {
@@ -154,7 +155,7 @@ async def planner_context(now: str | None, notebook_id: str) -> str:
     return "\n".join(lines)
 
 
-TOOLS_PROMPT = """Chat tools: you can call {names}. Use them only when they clearly help; a normal question gets a normal answer and no tool call. When you call one, the app shows a card for it, so in your text just mention it in one short sentence ("I've started a quiz on this in Studio" or "I've suggested adding the deadline to your planner") and don't repeat its contents."""
+TOOLS_PROMPT = """Chat tools: you can call {names}. Use them only when they clearly help; a normal question gets a normal answer and no tool call. When you call one, the app shows a card for it, so in your text just mention it in one short sentence ("Tap Create on the card to make the quiz in Studio" or "I've suggested adding the deadline to your planner") and don't repeat its contents."""
 
 
 def tools_prompt(tools: list[dict]) -> str:
@@ -215,22 +216,11 @@ def tasks_action(args: dict, now: str | None, courses: dict[str, str], notebook_
             "status": "proposed"}
 
 
-async def create_studio(nid: str, action: dict, source_ids: list[str]) -> dict:
-    """Mode auto + requested: start the Studio job now, like the Studio panel's buttons do."""
-    from .routers.studio import StudioIn, create_output
-
-    out = await create_output(nid, StudioIn(type=action["type"], prompt=action["focus"], options=action["options"],
-                                            source_ids=source_ids or None))
-    return {**action, "status": "accepted", "output_id": out["id"]}
-
-
 def tool_result(action: dict | None, name: str) -> str:
     if action is None:
         return f"{name} isn't available for that request; answer without it."
     if action["kind"] == "studio":
-        if action.get("output_id"):
-            return (f"Started: the {action['type']} is being made in Studio and the user can open it from the card. "
-                    "Mention it in one sentence.")
-        return "Shown to the user as a suggestion card with Create / Dismiss. Mention it in one sentence at most."
+        return ("Shown to the user as a card with Create / Not now; it is made only if they tap Create. Mention it "
+                "in one sentence at most and don't say it has been made.")
     return (f"Shown to the user as a card with {len(action['items'])} item(s) they can add to their planner. "
             "Don't list them again; mention it in one sentence.")
