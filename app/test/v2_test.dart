@@ -1,9 +1,13 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:verlium/api/models.dart';
 import 'package:verlium/state/notebook_store.dart';
 import 'package:verlium/theme.dart';
+import 'package:verlium/widgets/add_sources_dialog.dart';
 import 'package:verlium/widgets/chat_action_cards.dart';
+import 'package:verlium/widgets/chat_extras.dart';
 import 'package:verlium/widgets/whats_new.dart';
 
 const _md = '''# Changelog
@@ -143,4 +147,52 @@ void main() {
     expect(i.toJson()['remind_at'], '2026-12-03T12:00:00Z');
     expect(PlannerItem(title: 'x').toJson()['remind_at'], isNull);
   });
+
+  testWidgets('ask about an area: a box on a very tall answer still gives a picture', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final key = GlobalKey();
+    await tester.pumpWidget(MaterialApp(
+      home: SingleChildScrollView(
+        child: RepaintBoundary(
+          key: key,
+          child: Container(
+            width: 400,
+            height: 30000, // a long lesson: 90,000 px tall at 3x, far over any GPU texture limit
+            color: Colors.white,
+            alignment: Alignment.bottomCenter,
+            child: Container(width: 200, height: 200, color: Colors.red),
+          ),
+        ),
+      ),
+    ));
+    final png = await tester.runAsync(() => captureRegion(key, const Rect.fromLTWH(100, 29700, 200, 300), 3));
+    expect(png, isNotNull);
+    final img = await tester.runAsync(() async => (await (await ui.instantiateImageCodec(png!)).getNextFrame()).image);
+    expect(img!.width, 600); // 200 px at 3x: only the box is rendered
+    expect(img.height, 900);
+    expect(await tester.runAsync(() => captureRegion(key, const Rect.fromLTWH(0, 0, 4000, 30000), 3)), isNotNull);
+  });
+
+  for (final width in [400.0, 1200.0]) {
+    testWidgets('add sources at $width px: ${width < 700 ? 'full screen' : 'a dialog'}, finder is a chat', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(onPressed: () => showAddSources(context, NotebookStore('nb1')), child: const Text('open')),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), width < 700 ? findsNothing : findsOneWidget);
+      expect(find.text('Find on the web'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

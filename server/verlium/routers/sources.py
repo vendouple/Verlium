@@ -108,6 +108,8 @@ async def get_source(sid: str, content: bool = False, start: int | None = None, 
 class DiscoverIn(BaseModel):
     query: str
     limit: int = 8
+    history: list[dict] = []   # 2.0.0: earlier turns of the finder chat [{role, content}]
+    exclude: list[str] = []    # URLs already shown, so a follow-up finds new ones
 
 
 @router.post("/notebooks/{nid}/sources/discover")
@@ -117,7 +119,8 @@ async def discover_sources(nid: str, body: DiscoverIn):
     if not body.query.strip():
         raise HTTPException(400, "Say what you want sources about")
     try:
-        return await finder.find_sources(body.query.strip()[:500], nb.get("summary") or "", max(1, min(body.limit, 12)))
+        return await finder.find_sources(body.query.strip()[:500], nb.get("summary") or "", max(1, min(body.limit, 12)),
+                                         history=body.history[-10:], exclude=body.exclude[:200])
     except finder.FinderError as e:
         raise HTTPException(400, str(e))
 

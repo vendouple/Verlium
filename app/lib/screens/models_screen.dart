@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../api/api.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/web_search_settings.dart';
 
 /// Settings → Models & providers (RESEARCH.md §6). Keys go to the server and are stored encrypted there.
 class ModelsScreen extends StatefulWidget {
@@ -131,6 +132,8 @@ class _ModelsScreenState extends State<ModelsScreen> {
                             ]),
                           ),
                         ),
+                      const SizedBox(height: 8),
+                      const WebSearchSettings(),
                       const SizedBox(height: 24),
                       Text('Models', style: vText(22, 28, color: v.textTitle)),
                       const SizedBox(height: 12),

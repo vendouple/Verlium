@@ -39,6 +39,26 @@
   arrive with Verlium closed.
 - Settings → Chat tools → *To-do suggestions* turns this off.
 
+**Web search: set up once, then chat**
+- The web search (MCP) setup moved to Settings → Models & providers → *Web search (MCP)*, next to your other
+  providers. As before it's saved on the server with the key encrypted, so every device uses it.
+- *Find on the web* is now a chat: say what you want ("lecture notes on eigenvalues"), get source cards with what
+  each one offers, then keep going ("only videos", "something more advanced") and each answer brings new ones
+  without repeating earlier finds. Tick sources across the whole chat and add them all at the end.
+- **Add sources** is full screen on phones.
+
+**Ask about an area**
+- Fixed: it failed most of the time, on phones and on desktop. The whole answer was rendered at full screen
+  density to cut the box out of it, which goes past the graphics card's size limit on any long answer; now only
+  the boxed area is rendered. It also waits for the screen to finish drawing first, and the picture uses the page
+  colour, so in light mode the model no longer gets dark text on a black background.
+
+**Smaller Android download**
+- One APK per CPU type instead of one carrying all of them: `verlium-android.apk` for 64-bit phones (nearly all)
+  and `verlium-android-armv7.apk` for older 32-bit ones; the updater picks the right one. Native libraries are
+  stored compressed, the Dart code is obfuscated with its debug symbols left out, and R8 removes unused Java code
+  and resources.
+
 **Compatibility**
 - Server 2.0.0 adds fields and endpoints only, so 1.3.x and 1.4.x apps keep working with it (without the chat
   cards). App 2.0.0 works with older servers too: Chat tools says the server needs updating, and there are no

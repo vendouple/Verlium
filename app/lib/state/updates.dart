@@ -20,6 +20,10 @@ const appBuild = int.fromEnvironment('APP_BUILD');
 /// "Verlium 1.4.0", or "Verlium dev (local build)" for builds that didn't come from CI.
 String get appTitle => parseVersion(appVersion) != null ? 'Verlium $appVersion' : 'Verlium $appVersion (local build)';
 
+/// The Dart VM names its platform in [Platform.version], e.g. `... on "android_arm64"`: a 32-bit ARM phone says
+/// "android_arm".
+bool get is32BitArm => !kIsWeb && Platform.isAndroid && Platform.version.contains('"android_arm"');
+
 class AppRelease {
   final int build; // 0 when the tag has none
   final String version, title, notes, pageUrl;
@@ -39,7 +43,9 @@ class AppRelease {
         .map((a) => a['browser_download_url'] as String)
         .firstOrNull;
     return AppRelease(int.tryParse(m.group(2) ?? '') ?? 0, m.group(1)!, j['name'] ?? j['tag_name'], j['body'] ?? '',
-        j['html_url'] ?? 'https://github.com/$_repo/releases', asset('verlium-android.apk'),
+        j['html_url'] ?? 'https://github.com/$_repo/releases',
+        // 2.0.0: per-CPU APKs. 32-bit ARM phones take the armv7 build; everything else the 64-bit one.
+        (is32BitArm ? asset('verlium-android-armv7.apk') : null) ?? asset('verlium-android.apk'),
         asset('verlium-windows-setup.exe'));
   }
 

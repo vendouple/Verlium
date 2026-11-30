@@ -96,16 +96,25 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get
-          flutter build apk --release \
+          # 2.0.0, smaller downloads: one APK per CPU type instead of a universal one carrying every ABI's native
+          # libraries (media_kit's video libraries are most of the app), no x86_64 (emulators only), and the Dart
+          # code obfuscated with its debug symbols kept out of the APK. verlium-android.apk is the 64-bit ARM build
+          # that almost every phone runs; older 32-bit phones get verlium-android-armv7.apk (the app's updater
+          # picks the right one). Per-ABI version codes are 1000 * ABI + build, above the old universal ones.
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 \
+            --obfuscate --split-debug-info=build/debug-info \
             --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.build }} \
             --dart-define=APP_BUILD=${{ needs.version.outputs.build }} \
             --dart-define=APP_VERSION=${{ needs.version.outputs.name }}
-          mv build/app/outputs/flutter-apk/app-release.apk build/verlium-android.apk
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/verlium-android.apk
+          mv build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk build/verlium-android-armv7.apk
+          ls -l build/verlium-android*.apk
       - name: Check APK signature
         working-directory: app
         run: |
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           certs=$("$apksigner" verify --print-certs build/verlium-android.apk)
+          "$apksigner" verify build/verlium-android-armv7.apk
           echo "$certs"
           if echo "$certs" | grep -q "CN=Android Debug"; then
             echo "::error::The APK is signed with a debug key; check the keystore secrets."
@@ -116,7 +125,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: app/build/verlium-android.apk
+          path: |
+            app/build/verlium-android.apk
+            app/build/verlium-android-armv7.apk
 
   windows:
     needs: version

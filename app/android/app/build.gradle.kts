@@ -59,8 +59,20 @@ android {
         }
     }
 
+    // 2.0.0, smaller APK: keep native libraries (media_kit's libmpv is most of the app) compressed in the APK
+    // instead of stored uncompressed. The download roughly halves; Android unpacks them once at install.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
+            // R8: shrink, optimise and drop unused Java/Kotlin code and resources from the plugins.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             val release = signingConfigs.findByName("release")
             if (release == null) {
                 logger.warn(

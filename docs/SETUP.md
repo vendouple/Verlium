@@ -86,7 +86,8 @@ Logs: `journalctl -u verlium -f` and `journalctl -u verlium-update`.
 ## 5. App builds and updates
 
 Every push to `main` that touches `app/` runs `.github/workflows/build-apps.yml`. It builds
-`verlium-android.apk` and `verlium-windows-setup.exe` (plus a portable zip) and publishes them as a GitHub
+`verlium-android.apk` (64-bit ARM, what almost every phone runs), `verlium-android-armv7.apk` (older 32-bit
+phones; the app's updater picks it on those), and `verlium-windows-setup.exe` (plus a portable zip) and publishes them as a GitHub
 release titled `Verlium X.Y.Z` (from `version:` in `app/pubspec.yaml`). Each release needs a new version: a push
 whose version is already released fails, so bump it first. Tags are `vX.Y.Z-build.<run number>` through 1.4.x
 (1.3.x apps only read that form) and plain `vX.Y.Z` from 2.0.0. The apps check the latest release at startup (and from
@@ -96,7 +97,8 @@ opens the APK download for the system installer.
 ### Android release signing
 
 Android only installs an update over the installed app when both are signed with the same key and the
-new `versionCode` is higher. CI sets `versionCode` to the workflow run number, so it always goes up; the
+new `versionCode` is higher. CI sets `versionCode` from the workflow run number (from 2.0.0, per-CPU APKs add
+1000 × the ABI number, so it is still higher than every earlier universal APK), so it always goes up; the
 key comes from these repository secrets (Settings → Secrets and variables → Actions):
 
 - `ANDROID_KEYSTORE_BASE64`: the base64 of the PKCS12 release keystore

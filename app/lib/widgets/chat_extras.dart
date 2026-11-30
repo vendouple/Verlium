@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -585,21 +586,48 @@ class _SnipPainter extends CustomPainter {
   bool shouldRepaint(_SnipPainter old) => old.rect != rect || old.handles != handles;
 }
 
-/// PNG of [rect] inside the RepaintBoundary under [key].
-Future<Uint8List?> captureRegion(GlobalKey key, Rect rect, double pixelRatio) async {
-  final boundary = key.currentContext?.findRenderObject();
+/// The longest side of a captured area, in pixels. GPUs refuse textures much bigger than this (some phones stop at
+/// 4096), and a vision model gains nothing from more.
+const maxSnipSide = 2048.0;
+
+/// PNG of [rect] inside the RepaintBoundary under [key], on [background] (the page colour, so text stays readable
+/// in light and dark mode).
+///
+/// 2.0.0: only the boxed area is rendered (the boundary's layer, cropped), not the whole answer. Rendering a long
+/// answer whole at the screen's pixel ratio went past the GPU's texture limit, so "Ask about an area" failed or
+/// sent a blank picture most of the time. It also waits for a pending frame, so it never reads a stale layer.
+Future<Uint8List?> captureRegion(GlobalKey key, Rect rect, double pixelRatio, {Color background = const Color(0xFF131314)}) async {
+  var boundary = key.currentContext?.findRenderObject();
   if (boundary is! RenderRepaintBoundary) return null;
-  final full = await boundary.toImage(pixelRatio: pixelRatio);
-  final src = Rect.fromLTRB(rect.left * pixelRatio, rect.top * pixelRatio, rect.right * pixelRatio,
-          rect.bottom * pixelRatio)
-      .intersect(Offset.zero & Size(full.width.toDouble(), full.height.toDouble()));
-  if (src.isEmpty) return null;
+  if (boundary.debugNeedsPaint || !boundary.hasSize) {
+    await WidgetsBinding.instance.endOfFrame;
+    boundary = key.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary) return null;
+  }
+  final area = rect.intersect(Offset.zero & boundary.size);
+  if (area.isEmpty || area.width < 2 || area.height < 2) return null;
+  final ratio = math.min(pixelRatio, maxSnipSide / math.max(area.width, area.height));
+  ui.Image shot;
+  // ignore: invalid_use_of_protected_member
+  final layer = boundary.layer;
+  if (layer is OffsetLayer) {
+    shot = await layer.toImage(area, pixelRatio: ratio);
+  } else {
+    // No layer yet (shouldn't happen once painted): the whole boundary at a ratio that fits the texture limit.
+    final whole = math.min(ratio, maxSnipSide * 4 / math.max(boundary.size.width, boundary.size.height));
+    final full = await boundary.toImage(pixelRatio: whole);
+    final src = Rect.fromLTRB(area.left * whole, area.top * whole, area.right * whole, area.bottom * whole);
+    final rec = ui.PictureRecorder();
+    Canvas(rec).drawImageRect(full, src, Offset.zero & src.size, Paint());
+    shot = await rec.endRecording().toImage(src.width.round().clamp(1, 1 << 14), src.height.round().clamp(1, 1 << 14));
+  }
   final rec = ui.PictureRecorder();
   final canvas = Canvas(rec);
+  final size = Size(shot.width.toDouble(), shot.height.toDouble());
   // Answers draw on the page colour; give the picture a solid background so it reads in any viewer.
-  canvas.drawRect(Offset.zero & src.size, Paint()..color = const Color(0xFF131314));
-  canvas.drawImageRect(full, src, Offset.zero & src.size, Paint());
-  final img = await rec.endRecording().toImage(src.width.round(), src.height.round());
+  canvas.drawRect(Offset.zero & size, Paint()..color = background.withValues(alpha: 1));
+  canvas.drawImage(shot, Offset.zero, Paint());
+  final img = await rec.endRecording().toImage(shot.width, shot.height);
   final data = await img.toByteData(format: ui.ImageByteFormat.png);
   return data?.buffer.asUint8List();
 }

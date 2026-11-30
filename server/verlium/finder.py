@@ -137,16 +137,32 @@ def _results(text: str) -> list[dict]:
     return out
 
 
-async def find_sources(topic: str, context: str = "", limit: int = 8) -> dict:
+def _conversation(history: list[dict] | None) -> str:
+    """Earlier turns of the "find on the web" chat, so "more like the second one" or "only videos" make sense."""
+    lines = []
+    for h in (history or [])[-10:]:
+        who = "Student" if h.get("role") == "user" else "You"
+        lines.append(f"{who}: {str(h.get('content') or '')[:600]}")
+    return "\n".join(lines)
+
+
+async def find_sources(topic: str, context: str = "", limit: int = 8, history: list[dict] | None = None,
+                       exclude: list[str] | None = None) -> dict:
+    """One turn of the source-finder chat: the student's message (plus the chat so far) -> searches -> picks, and a
+    short reply that says what was found. URLs in `exclude` (already shown) aren't offered again."""
     cfg = await get_role("vision")  # the cheap model; falls back to chat
     if not cfg:
         raise FinderError("No model configured. Open Settings → Models.")
+    convo = _conversation(history)
     try:
         plan = await cfg.client().chat_json(cfg.model_id, (
-            "A student wants good sources (articles, lecture notes, papers, documentation, textbooks, videos) to "
-            "study a topic. Write 2-3 different web searches that would find them. Reply with JSON only: "
+            "A student is chatting with you to find good sources (articles, lecture notes, papers, documentation, "
+            "textbooks, videos) to add to their study notebook. From their latest message and the chat so far, "
+            "write 2-3 different web searches that would find what they want now (follow their refinements: "
+            "\"only videos\", \"more advanced\", \"in Chinese\"). Reply with JSON only: "
             '{"queries": ["...", "..."]}\n\n'
-            f"TOPIC: {topic}\n" + (f"\nTHEIR NOTEBOOK SO FAR: {context[:2000]}" if context else "")),
+            + (f"CHAT SO FAR:\n{convo}\n\n" if convo else "")
+            + f"LATEST MESSAGE: {topic}\n" + (f"\nTHEIR NOTEBOOK SO FAR: {context[:2000]}" if context else "")),
             temperature=0.3)
         queries = [q for q in (plan.get("queries") if isinstance(plan, dict) else []) or [] if isinstance(q, str)][:3]
     except Exception as e:
@@ -168,8 +184,13 @@ async def find_sources(topic: str, context: str = "", limit: int = 8) -> dict:
         if isinstance(o, str):
             for r in _results(o):
                 found.setdefault(r["url"].rstrip("/"), r)
+    seen = {u.rstrip("/") for u in exclude or []}
+    found = {u: r for u, r in found.items() if u not in seen}
     if not found:
-        raise FinderError(f"The search found nothing{f': {errors[0]}' if errors else ''}.")
+        if errors:
+            raise FinderError(f"The search failed: {errors[0]}")
+        return {"queries": queries, "sources": [],
+                "reply": "I couldn't find anything new for that. Try describing it differently."}
 
     cands = list(found.values())[:30]
     listing = "\n".join(f"[{i}] {c['title']} — {c['url']}\n    {c['snippet'][:300]}" for i, c in enumerate(cands))
@@ -177,19 +198,29 @@ async def find_sources(topic: str, context: str = "", limit: int = 8) -> dict:
         pick = await cfg.client().chat_json(cfg.model_id, (
             f"Pick up to {limit} of these search results that would be the most useful sources for studying the "
             "topic: reliable, substantial and on topic; prefer a mix (an overview, a deeper treatment, worked "
-            "examples). Skip shops, forums with no answer and near-duplicates. Reply with JSON only: "
-            '{"picks": [{"i": 0, "title": "clean title", "why": "one short line on what it offers"}]}\n\n'
-            f"TOPIC: {topic}\n\nRESULTS:\n{listing}"), temperature=0.2)
+            "examples) and follow what they asked for. Skip shops, forums with no answer and near-duplicates. Also "
+            "write a short, friendly reply (1-2 sentences) telling them what you found and how they could narrow "
+            "it down. Reply with JSON only: "
+            '{"reply": "...", "picks": [{"i": 0, "title": "clean title", "why": "one short line on what it offers", '
+            '"kind": "article | video | paper | docs | book | course | other"}]}\n\n'
+            + (f"CHAT SO FAR:\n{convo}\n\n" if convo else "")
+            + f"LATEST MESSAGE: {topic}\n\nRESULTS:\n{listing}"), temperature=0.2)
         picks = pick.get("picks") if isinstance(pick, dict) else None
+        reply = str(pick.get("reply") or "").strip()[:600] if isinstance(pick, dict) else ""
     except Exception as e:
         log.warning("ranking failed: %s", e)
-        picks = None
+        picks, reply = None, ""
     out = []
     for p in picks or [{"i": i} for i in range(min(limit, len(cands)))]:
         try:
             c = cands[int(p.get("i"))]
         except (TypeError, ValueError, IndexError):
             continue
+        kind = str(p.get("kind") or "").lower()
         out.append({"url": c["url"], "title": (p.get("title") or c["title"] or c["url"])[:200],
-                    "why": (p.get("why") or c["snippet"][:160] or "")[:300]})
-    return {"queries": queries, "sources": out[:limit]}
+                    "why": (p.get("why") or c["snippet"][:160] or "")[:300],
+                    "kind": kind if kind in ("article", "video", "paper", "docs", "book", "course") else "other"})
+    out = out[:limit]
+    if not reply:
+        reply = f"Here {'is' if len(out) == 1 else 'are'} {len(out)} source{'' if len(out) == 1 else 's'} I found."
+    return {"queries": queries, "sources": out, "reply": reply}

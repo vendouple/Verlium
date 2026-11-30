@@ -452,7 +452,11 @@ class _ChatPanelState extends State<ChatPanel> {
     final key = _answerKeys[m.id];
     if (key == null) return;
     try {
-      final png = await captureRegion(key, rect, MediaQuery.of(context).devicePixelRatio.clamp(1.0, 3.0));
+      // Let the frame without the overlay paint first, so the picture is of the answer as it is now.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final png = await captureRegion(key, rect, MediaQuery.of(context).devicePixelRatio.clamp(1.0, 3.0),
+          background: context.v.bg);
       if (png == null) {
         if (mounted) toast(context, 'Could not take a picture of that area. Try a bigger box.', level: 'error');
         return;

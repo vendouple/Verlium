@@ -58,3 +58,14 @@ def test_tool_results_and_args():
 def test_request_models():
     assert AskIn(question="hi", now="2026-11-30T10:00:00+08:00").now.endswith("+08:00")
     assert ActionPatch(status="accepted", output_id="o1").item_ids is None
+
+
+def test_finder_conversation_and_request():
+    from verlium.finder import _conversation
+    from verlium.routers.sources import DiscoverIn
+
+    c = _conversation([{"role": "user", "content": "linear algebra"}, {"role": "assistant", "content": "Found 5"}])
+    assert c == "Student: linear algebra\nYou: Found 5"
+    assert _conversation(None) == ""
+    d = DiscoverIn(query="only videos", history=[{"role": "user", "content": "x"}], exclude=["https://a"])
+    assert d.exclude == ["https://a"] and DiscoverIn(query="x").history == []
