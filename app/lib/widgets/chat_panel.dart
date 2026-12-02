@@ -23,6 +23,7 @@ import 'notebook_icon.dart';
 import 'notice_host.dart';
 import 'rich_content.dart';
 import 'sources_panel.dart' show embeddingIcon;
+import 'sub_chat.dart';
 
 /// Chat column (UI-SPEC §3.4) with ChatGPT/Claude-style threads, thinking, incognito and personalisation.
 class ChatPanel extends StatefulWidget {
@@ -66,13 +67,12 @@ class _ChatPanelState extends State<ChatPanel> {
   String _chipQuote = '';
   Object? _chipIn;
   final Map<String, GlobalKey<SelectionAreaState>> _regionKeys = {}; // each answer's selection region
-  final Map<String, GlobalKey> _asideKeys = {}; // side chats, to scroll them into view when they open
   String? _wholeAnswer; // answer picked with Select all: drawn as one highlighted block
   String? _wholeText; // its selected text, to notice when the selection changes to something else
   Timer? _hold; // touch long-press on an answer
   Offset? _holdAt;
   String? _snipping; // answer being boxed for "ask about part of this"
-  final Map<String, Uint8List> _snips = {}; // picture of the boxed part, by answer
+  bool _subFull = false; // desktop: the open sub chat fills the chat column instead of sitting beside it
 
   NotebookStore get store => widget.store;
 
@@ -337,30 +337,21 @@ class _ChatPanelState extends State<ChatPanel> {
     if (_askAt != null) setState(() => _askAt = null);
   }
 
-  /// Asks about [quote] in answer [m], or about the whole answer when [quote] is empty. Desktop opens the side
-  /// chat under the answer and scrolls it into view (it used to open off screen, so nothing seemed to happen);
-  /// phones open a sheet that asks in a branch.
-  void _askAbout(ChatMessage m, String quote) {
+  /// Asks about [quote] in answer [m], or about the whole answer when [quote] is empty (2.1.0): it opens a sub
+  /// chat, a chat of its own that knows this conversation. Phones open it as a new chat page; desktop opens it
+  /// beside the chat.
+  void _askAbout(ChatMessage m, String quote, {ChatAttachment? image, Uint8List? preview}) {
     _hideChip();
     if (m.streaming) return;
-    if (isPhone(context)) {
-      showAskSheet(context, store, m, quote: quote);
-      return;
-    }
-    store.openAside(m, quote: quote.length > 2000 ? '${quote.substring(0, 2000)}…' : quote);
-    _revealAside(m.id);
+    _openSub(store.startSubChat(m, quote: quote, image: image, preview: preview));
   }
 
-  void _revealAside(String id) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = _asideKeys[id]?.currentContext;
-      if (ctx == null || !mounted) return;
-      _stickToBottom = false;
-      Scrollable.ensureVisible(ctx,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
-    });
+  void _openSub(SubChat sub) {
+    if (isPhone(context)) {
+      openSubChatPage(context, store, sub);
+    } else {
+      store.openSubChat(sub);
+    }
   }
 
   void _startSnip(ChatMessage m) => setState(() {
@@ -463,13 +454,7 @@ class _ChatPanelState extends State<ChatPanel> {
       }
       final img = await store.uploadSnip(png);
       if (!mounted) return;
-      if (isPhone(context)) {
-        showAskSheet(context, store, m, image: img, preview: png);
-      } else {
-        setState(() => _snips[m.id] = png);
-        store.openAside(m, image: img);
-        _revealAside(m.id);
-      }
+      _askAbout(m, '', image: img, preview: png);
     } catch (e) {
       if (mounted) toast(context, 'Could not use that area: $e', level: 'error');
     }
@@ -495,7 +480,7 @@ class _ChatPanelState extends State<ChatPanel> {
         final hasSources = store.sources.isNotEmpty;
         final phone = isPhone(context);
         // Incognito is shown by a dashed outline round the whole chat (and the header icon), not banners.
-        return DashedOutline(
+        final main = DashedOutline(
           visible: store.incognito,
           color: v.textMuted,
           radius: widget.compact ? 20 : 28,
@@ -555,6 +540,44 @@ class _ChatPanelState extends State<ChatPanel> {
             ],
           ),
         );
+        // Desktop (2.1.0): the open "Ask about" sub chat sits beside the chat, or fills the column when it's narrow
+        // or you expand it. The chat keeps its place in the tree, so it keeps its scroll position.
+        final sub = phone ? null : store.activeSubChat;
+        return LayoutBuilder(builder: (context, c) {
+          final roomBeside = c.maxWidth >= 720;
+          final beside = sub != null && roomBeside && !_subFull;
+          final full = sub != null && !beside;
+          Widget pane(bool expanded) => SubChatView(
+                key: ValueKey('sub-${sub!.id}'),
+                store: store,
+                sub: sub,
+                expanded: expanded,
+                onClose: store.closeSubChat,
+                onToggleExpand: roomBeside ? () => setState(() => _subFull = !_subFull) : null,
+                onCitation: _openCitation,
+              );
+          return Stack(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(child: main),
+              if (beside) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: (c.maxWidth * .42).clamp(340.0, 520.0),
+                  child: Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: v.bg,
+                      borderRadius: BorderRadius.circular(widget.compact ? 20 : 28),
+                      border: Border.all(color: v.outline),
+                    ),
+                    child: pane(false),
+                  ),
+                ),
+              ],
+            ]),
+            if (full) Positioned.fill(child: ColoredBox(color: v.bg, child: pane(true))),
+          ]);
+        });
       },
     );
   }
@@ -765,18 +788,9 @@ class _ChatPanelState extends State<ChatPanel> {
               onSave: () => _saveToNote(m.content, m.citations),
               copyText: m.content,
               onSnip: () => setState(() => _snipping = _snipping == m.id ? null : m.id),
+              onAsk: () => _askAbout(m, ''),
             ),
-          if (store.asides[m.id]?.open == true && !isPhone(context))
-            KeyedSubtree(
-              key: _keyFor(_asideKeys, m.id),
-              child: AsidePanel(
-                key: ValueKey('aside-${m.id}'),
-                aside: store.asides[m.id]!,
-                preview: _snips[m.id],
-                onCitation: _openCitation,
-                onClose: () => store.closeAside(m.id),
-              ),
-            ),
+          if (!m.streaming) SubChatChips(store: store, answerId: m.id, onOpen: _openSub),
         ],
       ),
     );
@@ -1168,7 +1182,8 @@ class _Actions extends StatelessWidget {
   final VoidCallback onSave;
   final String copyText;
   final VoidCallback? onSnip; // box part of the answer (maths, a visual) and ask about it
-  const _Actions({required this.onSave, required this.copyText, this.onSnip});
+  final VoidCallback? onAsk; // a sub chat about the whole answer (2.1.0)
+  const _Actions({required this.onSave, required this.copyText, this.onSnip, this.onAsk});
 
   @override
   Widget build(BuildContext context) {
@@ -1189,6 +1204,7 @@ class _Actions extends StatelessWidget {
           IconButton(
             tooltip: 'Copy',
             iconSize: 18,
+            visualDensity: VisualDensity.compact, // four of them fit beside Save to note on a phone
             color: v.iconMuted,
             onPressed: () {
               Clipboard.setData(ClipboardData(text: copyText.replaceAll(RegExp(r'\[\d+\]'), '')));
@@ -1196,10 +1212,20 @@ class _Actions extends StatelessWidget {
             },
             icon: const Icon(Icons.copy_rounded),
           ),
+          if (onAsk != null)
+            IconButton(
+              tooltip: 'Ask about this answer (opens a sub chat)',
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              color: v.iconMuted,
+              onPressed: onAsk,
+              icon: const Icon(Icons.subdirectory_arrow_right_rounded),
+            ),
           if (onSnip != null)
             IconButton(
               tooltip: 'Ask about part of this answer (drag a box over it)',
               iconSize: 18,
+              visualDensity: VisualDensity.compact,
               color: v.iconMuted,
               onPressed: onSnip,
               icon: const Icon(Icons.highlight_alt_rounded),

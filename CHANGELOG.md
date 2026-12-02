@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.1.0
+
+**Ask about: a sub chat of its own**
+- *Ask about this*, *Ask about this answer* and *Ask about an area* now open a **sub chat**: a separate chat
+  about that answer, like a sub-agent of the main chat. It carries the conversation up to that answer, so it
+  knows what you were talking about, but nothing you ask in it is added to the main chat.
+- **Phones**: it opens as a new chat page. Back returns you to the main chat, where you left it.
+- **Desktop**: it opens beside the chat, so you can read the answer and ask about it side by side. *Fill the
+  chat column* gives it the whole column; it does that by itself when the window is narrow. Esc closes it.
+- Each answer lists its sub chats under it as chips with their first question. Tap one to pick up where you
+  left off. They're kept on the device for each notebook, and a sub chat you never asked anything in isn't kept.
+- There's also a new *Ask about this answer* button next to Copy under each answer.
+
+**Splash screen and app icon**
+- Verlium has its own icon instead of Flutter's: an open book with a spark on the blue-to-violet gradient. On
+  Android it's an adaptive icon, and it follows the theme when themed icons are on (Android 13+). On Windows
+  it's the window, taskbar and file icon.
+- A splash screen while the app starts: the system splash on Android, then the book opening as the app loads,
+  fading into the first screen. It uses the page colour of your light or dark mode. The in-app logo is the
+  same mark.
+
 ## 2.0.0
 
 **Updates and What's new**

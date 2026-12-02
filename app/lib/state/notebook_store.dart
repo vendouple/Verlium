@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../api/api.dart';
@@ -56,8 +58,14 @@ class NotebookStore extends ChangeNotifier {
   // After 'done' the stream stays open briefly for the turn summary ('turn'); the chat box is free by then.
   StreamSubscription<ChatEvent>? _tail;
 
-  /// "Ask about this" side chats, by the answer they're about. Not saved: they live while the notebook is open.
-  final Map<String, AsideChat> asides = {};
+  /// "Ask about" sub chats (2.1.0): small chats of their own about one answer, that know the chat they came
+  /// from. Saved on this device per notebook; newest last.
+  final List<SubChat> subChats = [];
+
+  /// The sub chat open now: beside the chat on desktop, as its own page on phones.
+  SubChat? activeSubChat;
+
+  List<SubChat> subChatsFor(String answerId) => [for (final s in subChats) if (s.answerId == answerId) s];
 
   /// Bumped when something (topic chip, mind-map node, flashcard "Explain") posts to chat,
   /// so the narrow layout can switch to the Chat tab.
@@ -119,6 +127,7 @@ class NotebookStore extends ChangeNotifier {
       outputs = [for (final o in r[4]) StudioOutput.fromJson(o)];
       error = null;
       if (threads.isNotEmpty) await openThread(threads.first.id, notify: false);
+      await _loadSubChats();
       _loadIndexModels();
       _schedulePoll();
       if (notebook!.summary != null && suggestions.isEmpty) _loadSuggestions();
@@ -290,6 +299,7 @@ class NotebookStore extends ChangeNotifier {
     if (responding) stop();
     incognito = false;
     threadId = tid;
+    activeSubChat = null;
     messages = [for (final m in await Api.I.get('/threads/$tid/messages')) ChatMessage.fromJson(m)];
     if (notify) notifyListeners();
   }
@@ -301,6 +311,7 @@ class NotebookStore extends ChangeNotifier {
     this.incognito = incognito;
     threadId = null;
     messages = [];
+    activeSubChat = null;
     notifyListeners();
   }
 
@@ -443,28 +454,85 @@ class NotebookStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- "ask about this" ----------------------------------------------------------
-  /// Opens (or reuses) the side chat about part of an answer: some selected text, or a picture of a region.
-  AsideChat openAside(ChatMessage answer, {String quote = '', ChatAttachment? image}) {
+  // ---- "ask about": sub chats (2.1.0) ----------------------------------------------------
+  /// Starts a sub chat about [answer] (or part of it: some selected text, or a picture of an area) and makes it
+  /// the open one. It carries the chat up to that answer as context, so it knows what was said, but what's asked
+  /// in it stays out of the main chat. An unused sub chat about the same answer is reused.
+  SubChat startSubChat(ChatMessage answer, {String quote = '', ChatAttachment? image, Uint8List? preview}) {
     final i = messages.indexOf(answer);
-    final question = i > 0 && messages[i - 1].role == 'user' ? messages[i - 1].content : '';
-    final a = asides[answer.id] ??= AsideChat(this, answer.id, question, answer.content);
-    a.setFocus(quote, image);
-    a.open = true;
+    final before = [
+      for (final m in messages.take(i + 1))
+        if (!m.streaming && m.error == null && m.content.isNotEmpty) m,
+    ];
+    final ctx = <Map<String, String>>[
+      for (final m in before.skip(before.length > 8 ? before.length - 8 : 0))
+        {'role': m.role, 'content': _clip(m.content, m.id == answer.id ? 16000 : 4000)},
+    ];
+    final parent = incognito ? 'Incognito chat' : (threads.where((t) => t.id == threadId).firstOrNull?.title ?? 'Chat');
+    var sub = subChats.where((x) => x.answerId == answer.id && x.messages.isEmpty).firstOrNull;
+    if (sub == null) {
+      sub = SubChat(this,
+          id: _uuid.v4(),
+          answerId: answer.id,
+          threadId: incognito ? null : threadId,
+          parentTitle: parent,
+          answer: _clip(answer.content, 16000),
+          context: ctx);
+      subChats.add(sub);
+    }
+    sub.setFocus(quote, image, preview);
+    activeSubChat = sub;
     notifyListeners();
-    return a;
+    return sub;
   }
 
-  void closeAside(String answerId) {
-    asides[answerId]?.open = false;
+  /// Lets a sub chat tell the chat that something it shows changed (its name under the answer).
+  void touch() => notifyListeners();
+
+  void openSubChat(SubChat? sub) {
+    activeSubChat = sub;
     notifyListeners();
   }
 
-  /// Phones: "ask about this" branches the chat at that answer and asks there, in a new chat.
-  Future<void> askInBranch(ChatMessage answer, String question, {String quote = '', ChatAttachment? image}) async {
-    final i = messages.indexOf(answer);
-    if (i > 0 && !incognito && threadId != null) await branchFrom(messages[i - 1]);
-    ask(asideQuestion(question, quote, image != null), attachments: image == null ? const [] : [image]);
+  /// Closes the open sub chat (it stays under its answer, unless nothing was asked in it).
+  void closeSubChat() {
+    final sub = activeSubChat;
+    activeSubChat = null;
+    if (sub != null && sub.messages.isEmpty && !sub.responding) {
+      subChats.remove(sub);
+      sub.dispose();
+    }
+    notifyListeners();
+  }
+
+  void deleteSubChat(SubChat sub) {
+    sub.stop();
+    subChats.remove(sub);
+    if (activeSubChat == sub) activeSubChat = null;
+    notifyListeners();
+    saveSubChats();
+    sub.dispose();
+  }
+
+  String get _subChatsKey => 'subchats_$id';
+
+  Future<void> _loadSubChats() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_subChatsKey);
+      if (raw == null) return;
+      for (final j in jsonDecode(raw) as List) {
+        subChats.add(SubChat.fromJson(this, Map<String, dynamic>.from(j as Map)));
+      }
+    } catch (_) {} // unreadable: start without them
+  }
+
+  /// Saves the sub chats that have something in them (the newest 60).
+  Future<void> saveSubChats() async {
+    final keep = [for (final x in subChats) if (x.messages.any((m) => m.role == 'assistant' && !m.streaming)) x];
+    final list = keep.skip(keep.length > 60 ? keep.length - 60 : 0).map((x) => x.toJson()).toList();
+    try {
+      await (await SharedPreferences.getInstance()).setString(_subChatsKey, jsonEncode(list));
+    } catch (_) {}
   }
 
   Future<ChatAttachment> uploadSnip(Uint8List png) async => ChatAttachment.fromJson(
@@ -606,8 +674,8 @@ class NotebookStore extends ChangeNotifier {
     _poll?.cancel();
     _answer?.cancel();
     _tail?.cancel();
-    for (final a in asides.values) {
-      a.dispose();
+    for (final x in subChats) {
+      x.dispose();
     }
     chatRequests.dispose();
     super.dispose();
@@ -629,47 +697,85 @@ String asideQuestion(String question, String quote, bool hasImage) {
   return hasImage ? 'About the part of your answer in the attached picture:\n\n$q' : q;
 }
 
-/// A small side conversation about part of one answer (desktop: inline under it). Sent as an incognito chat with
-/// the original question and answer as history, so the main thread stays as it was.
-class AsideChat extends ChangeNotifier {
-  final NotebookStore store;
-  final String answerId, question, answer;
-  AsideChat(this.store, this.answerId, this.question, this.answer);
+String _clip(String text, int max) => text.length > max ? '${text.substring(0, max)}…' : text;
 
-  bool open = false;
+/// An "Ask about" sub chat (2.1.0): a chat of its own about one answer, like a sub-agent of the main chat. It's
+/// sent as an incognito chat whose history is the main chat up to that answer plus what was said in it, so the
+/// model knows the conversation it came from and the main chat stays as it was.
+class SubChat extends ChangeNotifier {
+  final NotebookStore store;
+  final String id, answerId, parentTitle, answer;
+  final String? threadId; // the chat it came from (null: a new or incognito chat)
+  final List<Map<String, String>> context; // the main chat up to and including [answer]
+  final DateTime createdAt;
+  SubChat(this.store,
+      {required this.id,
+      required this.answerId,
+      required this.threadId,
+      required this.parentTitle,
+      required this.answer,
+      required this.context,
+      DateTime? createdAt})
+      : createdAt = createdAt ?? DateTime.now();
+
+  // What the next question is about: a quote, or a picture of an area (with its local preview).
   String quote = '';
   ChatAttachment? image;
+  Uint8List? preview;
   final List<ChatMessage> messages = [];
   StreamSubscription<ChatEvent>? _sub;
   bool get responding => _sub != null;
 
-  void setFocus(String q, ChatAttachment? img) {
-    quote = q;
+  /// The first question, as the sub chat's name.
+  String get title {
+    final q = messages.where((m) => m.role == 'user').firstOrNull;
+    if (q == null) return 'Ask about this';
+    final t = q.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > 60 ? '${t.substring(0, 60)}…' : t;
+  }
+
+  void setFocus(String q, ChatAttachment? img, [Uint8List? png]) {
+    quote = q.length > 2000 ? '${q.substring(0, 2000)}…' : q;
     image = img;
+    preview = png;
     notifyListeners();
+  }
+
+  void clearFocus() => setFocus('', null);
+
+  /// History sent with a question: the main chat's context first (it always ends with the answer this is
+  /// about), then the latest of this chat; the server reads the last 12.
+  List<Map<String, String>> _history() {
+    final own = [
+      for (final m in messages.where((m) => !m.streaming && m.error == null && m.content.isNotEmpty))
+        {'role': m.role, 'content': m.content},
+    ];
+    final mine = own.skip(own.length > 6 ? own.length - 6 : 0).toList();
+    final room = 12 - mine.length;
+    return [...context.skip(context.length > room ? context.length - room : 0), ...mine];
   }
 
   void ask(String text) {
     if (responding || (text.trim().isEmpty && quote.isEmpty && image == null)) return;
-    final history = <Map<String, String>>[
-      if (question.isNotEmpty) {'role': 'user', 'content': question},
-      {'role': 'assistant', 'content': answer.length > 16000 ? answer.substring(0, 16000) : answer},
-      for (final m in messages.where((m) => m.error == null && m.content.isNotEmpty))
-        {'role': m.role, 'content': m.content},
-    ];
+    final history = _history();
     final sent = asideQuestion(text, quote, image != null);
     final atts = image == null ? const <ChatAttachment>[] : [image!];
+    final whole = quote.isEmpty && image == null;
     final user = ChatMessage(
       id: _uuid.v4(),
       role: 'user',
-      content: text.trim().isEmpty ? 'Explain this part in more detail.' : text.trim(),
+      content: text.trim().isNotEmpty
+          ? text.trim()
+          : (whole ? 'Explain this answer in more detail.' : 'Explain this part in more detail.'),
       attachments: atts,
     )..summary = quote.isNotEmpty ? quote : null;
-    final reply = ChatMessage(id: 'pending', role: 'assistant', content: '', streaming: true);
+    final reply = ChatMessage(id: _uuid.v4(), role: 'assistant', content: '', streaming: true);
     messages.addAll([user, reply]);
     quote = '';
     image = null;
+    preview = null;
     notifyListeners();
+    store.touch(); // the chip under the answer shows the new title
     _sub = Api.I
         .ask(store.id, sent,
             incognito: true,
@@ -682,6 +788,7 @@ class AsideChat extends ChangeNotifier {
         case 'step':
           reply.steps.add(ChatStep.fromJson(e.data));
         case 'thinking':
+          reply.thinkingStarted ??= DateTime.now();
           reply.thinking += e.data['text'] as String;
         case 'delta':
           reply.content += e.data['text'] as String;
@@ -707,6 +814,7 @@ class AsideChat extends ChangeNotifier {
     reply.streaming = false;
     _sub = null;
     notifyListeners();
+    store.saveSubChats();
   }
 
   void stop() {
@@ -716,6 +824,46 @@ class AsideChat extends ChangeNotifier {
     }
     _sub = null;
     notifyListeners();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'answer_id': answerId,
+        'thread_id': threadId,
+        'parent_title': parentTitle,
+        'answer': answer,
+        'context': context,
+        'created_at': createdAt.toIso8601String(),
+        'messages': [
+          for (final m in messages)
+            if (!m.streaming && (m.content.isNotEmpty || m.error == null))
+              {
+                'id': m.id,
+                'role': m.role,
+                'content': m.content,
+                'summary': m.summary,
+                'citations': [for (final c in m.citations) c.toJson()],
+                'attachments': [for (final a in m.attachments) a.toJson()],
+              },
+        ],
+      };
+
+  factory SubChat.fromJson(NotebookStore store, Map<String, dynamic> j) {
+    final sub = SubChat(store,
+        id: j['id'] as String,
+        answerId: j['answer_id'] as String,
+        threadId: j['thread_id'] as String?,
+        parentTitle: j['parent_title'] as String? ?? 'Chat',
+        answer: j['answer'] as String? ?? '',
+        context: [
+          for (final c in (j['context'] as List? ?? const []))
+            {'role': (c as Map)['role'].toString(), 'content': c['content'].toString()},
+        ],
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? ''));
+    for (final m in (j['messages'] as List? ?? const [])) {
+      sub.messages.add(ChatMessage.fromJson(Map<String, dynamic>.from(m as Map)));
+    }
+    return sub;
   }
 
   @override

@@ -193,6 +193,16 @@ class ChatAttachment {
         height = (j['height'] as num?)?.toInt(),
         duration = (j['duration_s'] as num?)?.toDouble();
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'mime': mime,
+        'name': name,
+        'width': width,
+        'height': height,
+        'duration_s': duration,
+      };
+
   bool get isVideo => kind == 'video';
   double get aspect => (width ?? 0) > 0 && (height ?? 0) > 0 ? width! / height! : (isVideo ? 16 / 9 : 1);
 }
