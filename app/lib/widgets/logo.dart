@@ -34,7 +34,8 @@ class VerliumMarkPainter extends CustomPainter {
   final bool tile;
   final double pages; // 0..1: how far the book has opened (splash animation); 1 = as in the icon
   final double spark; // 0..1: the spark's scale
-  const VerliumMarkPainter({this.tile = true, this.pages = 1, this.spark = 1});
+  final double sparkTurn; // radians: the spark's twist (splash twinkle)
+  const VerliumMarkPainter({this.tile = true, this.pages = 1, this.spark = 1, this.sparkTurn = 0});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -58,6 +59,7 @@ class VerliumMarkPainter extends CustomPainter {
     if (spark > 0) {
       canvas.save();
       canvas.translate(50, 30);
+      canvas.rotate(sparkTurn);
       canvas.scale(spark);
       canvas.drawPath(_spark, white..color = Colors.white);
       canvas.restore();
@@ -88,5 +90,5 @@ class VerliumMarkPainter extends CustomPainter {
     ..close();
 
   @override
-  bool shouldRepaint(VerliumMarkPainter old) => old.tile != tile || old.pages != pages || old.spark != spark;
+  bool shouldRepaint(VerliumMarkPainter old) => old.tile != tile || old.pages != pages || old.spark != spark || old.sparkTurn != sparkTurn;
 }
