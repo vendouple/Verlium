@@ -75,13 +75,16 @@ class _CompanionState extends State<CompanionScreen> {
   }
 
   Future<void> school(String service) async {
-    if (service == 'lexue') {
-      await showFeedsDialog(context, widget.planner);
+    final url = Uri.tryParse(Api.I.baseUrl);
+    if (url == null ||
+        url.host.isEmpty ||
+        (url.scheme != 'https' &&
+            !(url.scheme == 'http' && ['localhost', '127.0.0.1', '::1'].contains(url.host)))) {
+      toast(context, 'Use HTTPS for school connections.');
       return;
     }
-    if (!Api.I.baseUrl.startsWith('https://') &&
-        !['localhost', '127.0.0.1'].contains(Uri.parse(Api.I.baseUrl).host)) {
-      toast(context, 'Use HTTPS for school connections.');
+    if (service == 'lexue') {
+      await showFeedsDialog(context, widget.planner);
       return;
     }
     if (service == 'materials') {
@@ -89,7 +92,7 @@ class _CompanionState extends State<CompanionScreen> {
       return;
     }
     final yanhe = service == 'yanhe';
-    final user = TextEditingController(), token = TextEditingController();
+    var account = '', token = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -107,14 +110,14 @@ class _CompanionState extends State<CompanionScreen> {
                 'The server stores encrypted credentials and refreshes every six hours. Remove the calendar link to disconnect.',
               ),
               TextField(
-                controller: user,
+                onChanged: (value) => account = value,
                 obscureText: yanhe,
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(labelText: yanhe ? 'Session cookie' : 'CalDAV account ID'),
               ),
               TextField(
-                controller: token,
+                onChanged: (value) => token = value,
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -130,12 +133,16 @@ class _CompanionState extends State<CompanionScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (account.trim().isEmpty || token.trim().isEmpty) {
+      toast(context, 'Complete both fields to connect.');
+      return;
+    }
     setState(() => busy = true);
     try {
       final r = await Api.I.post('/study/school', {
         'service': service,
-        'account': user.text.trim(),
-        'token': token.text.trim(),
+        'account': account.trim(),
+        'token': token.trim(),
       });
       await widget.planner.load();
       if (mounted) toast(context, "${r['events']} events synced");

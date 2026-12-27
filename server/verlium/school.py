@@ -10,8 +10,15 @@ import httpx
 
 from . import db, security
 
+BEIJING = timezone(timedelta(hours=8))
+
 
 def yanhe_events(data: dict, day: str) -> list[dict]:
+    # A failed session can still return HTTP 200 and an empty list. Treating it
+    # as a valid empty day would cancel previously imported classes.
+    if (not isinstance(data, dict) or data.get("success") is False or data.get("error")
+            or str(data.get("code", 0)) not in ("0", "200")):
+        raise ValueError("Yanhe did not confirm a successful timetable request.")
     rows = data.get("data")
     if isinstance(rows, dict):
         rows = rows.get("list", rows.get("records", rows.get("courses")))
@@ -24,7 +31,7 @@ def yanhe_events(data: dict, day: str) -> list[dict]:
             return datetime.fromtimestamp(t / 1000 if t > 10**11 else t, timezone.utc).replace(tzinfo=None)
         text = str(value)
         dt = datetime.fromisoformat(day + "T" + text if len(text) <= 8 else text)
-        return (dt if dt.tzinfo else dt.replace(tzinfo=timezone(timedelta(hours=8)))).astimezone(timezone.utc).replace(tzinfo=None)
+        return (dt if dt.tzinfo else dt.replace(tzinfo=BEIJING)).astimezone(timezone.utc).replace(tzinfo=None)
 
     out = []
     for r in rows:
@@ -46,10 +53,11 @@ async def read(feed, start, end):
     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
         events = []
         if feed["url"] == "school:yanhe":
-            start = datetime.now(timezone.utc).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=8)
+            midnight = datetime.now(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
+            start = midnight.astimezone(timezone.utc).replace(tzinfo=None)
             end = start + timedelta(days=7)
             for offset in range(7):
-                day = (start + timedelta(days=offset, hours=8)).date().isoformat()
+                day = (midnight.date() + timedelta(days=offset)).isoformat()
                 response = await client.get("https://aita.yanhekt.cn/courseapi/v2/course-live/get-my-course-day",
                                             params={"day": day}, headers={"Authorization": "Bearer " + creds["token"],
                                                                           "Cookie": creds["account"]})

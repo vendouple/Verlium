@@ -18,7 +18,16 @@ from .security import require_token
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
-# Some school and calendar services require credentials in the query string.
+def _access_path_only(record: logging.LogRecord) -> bool:
+    """Uvicorn logs (client, method, target, HTTP version, status). Media URLs can include a bearer token."""
+    args = record.args
+    if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+        record.args = (*args[:2], args[2].partition("?")[0], *args[3:])
+    return True
+
+
+# Suppress credential-bearing query strings on both incoming and outgoing requests.
+logging.getLogger("uvicorn.access").addFilter(_access_path_only)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
