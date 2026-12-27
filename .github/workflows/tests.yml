@@ -36,7 +36,7 @@ jobs:
       - working-directory: app
         run: |
           flutter pub get
-          dart analyze lib test
+          dart analyze lib test tool
           flutter test
 
   # Rehearse upgrades in a new, local container. No production secrets or external services.
@@ -79,6 +79,29 @@ jobs:
         run: |
           pip install -e ".[dev]"
           python -m pytest -q integration
+
+  android-smoke:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Check cold and warm shares, widget and notification cleanup on Android 14
+        working-directory: app
+        run: |
+          flutter pub get
+          bash tool/android_smoke.sh
 
   # Build both native targets on dev without publishing, uploading or using release keys.
   native:
