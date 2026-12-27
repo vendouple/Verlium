@@ -27,6 +27,54 @@ class Attempt(BaseModel):
     at: datetime
 
 
+class _LessonExchange(BaseModel):
+    q: str
+    content: str
+
+
+class _Lesson(BaseModel):
+    chat: list[_LessonExchange]
+
+
+class _SavedTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class _Followup(BaseModel):
+    quote: str
+    passage: str = ""
+    turns: list[_SavedTurn]
+
+
+class _Grade(BaseModel):
+    percent: int = Field(ge=0, le=100, strict=True)
+    feedback: str
+
+
+class _Session(BaseModel):
+    questions: list[dict]
+    answers: list[str]
+    grades: list[_Grade]
+
+
+def _validate_study_data(kind: str | None, payload: dict):
+    """Check the fields used by Study and Library without rewriting the original record."""
+    if payload.get("title") is not None and not isinstance(payload["title"], str):
+        raise HTTPException(422, "Invalid study title")
+    schema = {"attempt": Attempt, "lesson": _Lesson, "followup": _Followup, "session": _Session}.get(kind)
+    if schema is None:
+        return
+    try:
+        data = schema.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422, f"Invalid {kind} data")
+    if isinstance(data, _Session):
+        complete = len(data.questions) == len(data.answers) == len(data.grades)
+        if not complete or any(not q.get("question") for q in data.questions):
+            raise HTTPException(422, "Each practice question needs an answer and a grade")
+
+
 class Record(BaseModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_.:-]{1,100}$")
     kind: Kind
@@ -82,6 +130,17 @@ def _check_size(payload: dict):
         raise HTTPException(413, "Record is too large")
 
 
+def _discussion_messages(payload: dict) -> list[dict]:
+    turns = payload.get("messages", [])
+    if not isinstance(turns, list):
+        raise HTTPException(422, "Invalid discussion messages")
+    for turn in turns:
+        if (not isinstance(turn, dict) or not isinstance(turn.get("id"), str) or not turn["id"]
+                or turn.get("role") not in ("user", "assistant") or not isinstance(turn.get("content"), str)):
+            raise HTTPException(422, "Invalid discussion message")
+    return turns
+
+
 def _merge_discussion(saved: dict, incoming: dict) -> dict:
     """Messages are append-only. Preserve server order and any independent offline exchange."""
     if saved and saved.get("answer_id") != incoming["answer_id"]:
@@ -89,13 +148,7 @@ def _merge_discussion(saved: dict, incoming: dict) -> dict:
     seen = set()
     messages = []
     for payload in (saved, incoming):
-        turns = payload.get("messages", [])
-        if not isinstance(turns, list):
-            raise HTTPException(422, "Invalid discussion messages")
-        for turn in turns:
-            if (not isinstance(turn, dict) or not isinstance(turn.get("id"), str) or not turn["id"]
-                    or turn.get("role") not in ("user", "assistant") or not isinstance(turn.get("content"), str)):
-                raise HTTPException(422, "Invalid discussion message")
+        for turn in _discussion_messages(payload):
             if turn["id"] not in seen:
                 messages.append(turn)
                 seen.add(turn["id"])
@@ -142,11 +195,7 @@ async def save_record(body: Record):
         for key in ("brief", "nudges", "reschedule", "watch"):
             if type(body.payload.get(key, False)) is not bool:
                 raise HTTPException(422, f"Invalid {key}")
-    if body.kind == "attempt":
-        try:
-            Attempt.model_validate(body.payload)
-        except ValidationError:
-            raise HTTPException(422, "Invalid review attempt")
+    _validate_study_data(body.kind, body.payload)
     if body.kind in ("bookmark", "subchat"):
         answer_id = body.payload.get("answer_id")
         if not body.notebook_id or not body.parent_id or not isinstance(answer_id, str) or not answer_id:
@@ -250,8 +299,7 @@ async def snapshot(nid: str):
     return result
 
 
-class Turn(BaseModel):
-    role: Literal["user", "assistant"]
+class Turn(_SavedTurn):
     content: str = Field(max_length=100000)
 
 
@@ -457,6 +505,30 @@ class Archive(BaseModel):
     study_records: list[dict] = []
 
 
+class _Citation(BaseModel):
+    n: int
+    chunk_id: str
+    source_id: str
+    char_start: int
+    char_end: int
+    page: int | None = None
+    source_title: str | None = None
+    quote: str | None = None
+
+
+def _validate_citations(row: dict):
+    citations = row.get("citations")
+    if citations is None:
+        return
+    if not isinstance(citations, list):
+        raise HTTPException(422, "Invalid citation list in backup")
+    for citation in citations:
+        try:
+            _Citation.model_validate(citation, strict=True)
+        except ValidationError:
+            raise HTTPException(422, "Invalid citation in backup")
+
+
 def _archive_ids(body: Archive) -> dict[str, str]:
     ids = {}
     if body.notebook.get("emoji") is not None and not isinstance(body.notebook["emoji"], str):
@@ -470,19 +542,24 @@ def _archive_ids(body: Archive) -> dict[str, str]:
             for name in ("title", "kind", "thread_id", "parent_id"):
                 if row.get(name) is not None and not isinstance(row[name], str):
                     raise HTTPException(422, f"Invalid {name} in backup")
-            if group is not body.studio_outputs and row.get("content") is not None and not isinstance(row["content"], str):
-                raise HTTPException(422, "Invalid text in backup")
+            if group is body.notes or group is body.chat_messages:
+                _validate_citations(row)
+            if row.get("content") is not None:
+                if group is body.studio_outputs:
+                    if not isinstance(row["content"], dict):
+                        raise HTTPException(422, "Invalid Studio material in backup")
+                elif not isinstance(row["content"], str):
+                    raise HTTPException(422, "Invalid text in backup")
             ids[key] = db.new_id()
     tagged = set()
     for row in body.study_records:
         parent = row.get("parent_id")
         if not isinstance(row.get("payload"), dict):
             raise HTTPException(422, "Invalid study record in backup")
-        if row.get("kind") == "attempt":
-            try:
-                Attempt.model_validate(row["payload"])
-            except ValidationError:
-                raise HTTPException(422, "Invalid review in backup")
+        _validate_study_data(row.get("kind"), row["payload"])
+        if row.get("kind") == "subchat":
+            for message in _discussion_messages(row["payload"]):
+                _validate_citations(message)
         if row.get("kind") == "tags" and parent in ids:
             # The Library updates one tag record per source using this deterministic key.
             if parent in tagged:
@@ -510,8 +587,15 @@ async def import_snapshot(body: Archive):
     """Restore as a separate notebook. Do not execute links or restore remote blob paths."""
     nid = db.new_id()
     ids = _archive_ids(body)
+    sources = {s["id"] for s in body.sources if s.get("content")}
     threads = {t["id"] for t in body.chat_threads}
     answers = {m["id"]: m.get("thread_id") for m in body.chat_messages if m.get("role") == "assistant"}
+
+    def citations(row):
+        # Keep the original numbers so [2] still opens its own passage when [1]
+        # referred to a deleted source or a file with no portable text.
+        return [{**c, "source_id": ids[c["source_id"]]} for c in row.get("citations") or []
+                if c["source_id"] in sources]
 
     def remap(value, field=None):
         if isinstance(value, dict):
@@ -543,13 +627,13 @@ async def import_snapshot(body: Archive):
             text = n.get("content") or ""
             text = re.sub(r"verlium:note/([^\s)]+)", lambda m: "verlium:note/" + ids.get(m[1], m[1]), text)
             await insert("notes", id=ids[n["id"]], notebook_id=nid, title=n.get("title"),
-                         kind=n.get("kind") or "note", content=text, citations=remap(n.get("citations") or []))
+                         kind=n.get("kind") or "note", content=text, citations=citations(n))
         for t in body.chat_threads:
             await insert("chat_threads", id=ids[t["id"]], notebook_id=nid, title=t.get("title") or "Restored")
         for m in body.chat_messages:
             if m.get("role") in ("user", "assistant") and (m.get("thread_id") is None or m["thread_id"] in threads):
                 await insert("chat_messages", id=ids[m["id"]], notebook_id=nid, thread_id=ids.get(m.get("thread_id")),
-                             role=m["role"], content=m.get("content"), citations=remap(m.get("citations") or []))
+                             role=m["role"], content=m.get("content"), citations=citations(m))
         for o in body.studio_outputs:
             if o.get("type") in ("quiz", "flashcards", "mindmap", "table", "report") and o.get("content"):
                 await insert("studio_outputs", id=ids[o["id"]], notebook_id=nid, type=o["type"], title=o.get("title"),
@@ -564,6 +648,11 @@ async def import_snapshot(body: Archive):
                         continue  # Never link an orphan to a different notebook.
                     if r["kind"] == "subchat":
                         payload = _portable_discussion({**payload, "id": r["id"], "thread_id": parent})
+                        for turn in payload["messages"]:
+                            if turn.get("citations"):
+                                turn["citations"] = citations(turn)
+                if r["kind"] == "followup" and "passage" not in payload:
+                    payload = {**payload, "passage": payload["quote"]}
                 if r["kind"] == "annotation" and "rect" in payload:
                     # The restored source is text. Keep the note accessible without a PDF viewer.
                     payload = {k: v for k, v in payload.items() if k != "rect"}

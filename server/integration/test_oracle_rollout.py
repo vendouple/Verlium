@@ -133,6 +133,14 @@ async def check_notebook(api):
                                                 ["desktop-q", "desktop-a", "phone-q", "phone-a"])
     assert (await api("GET", "/study/lessons?latest=true"))[0]["title"] == "Rivers"
     snapshot = await api("GET", f"/study/snapshot/{nid}")
+    malformed = dict(id=db.new_id(), kind="session", payload={
+        "questions": [{"question": "Why?"}], "answers": ["Abrasion."], "grades": []})
+    await api("POST", "/study/import", status=422, json={**snapshot, "study_records": [malformed]})
+    await api("POST", "/study/records", status=422, json={**malformed, "notebook_id": nid})
+    assert not await records("session")
+    citation = dict(n=2, source_id=source["id"], chunk_id="chunk", char_start=0, char_end=10, quote="Glaciation")
+    snapshot["notes"].append(dict(id=db.new_id(), content="Two passages [1] and [2]",
+                                  citations=[{**citation, "n": 1, "source_id": db.new_id()}, citation]))
     copy = (await api("POST", "/study/import", json=snapshot))["id"]
     assert copy != nid
     restored_lesson, = await records("lesson", copy)
@@ -144,6 +152,8 @@ async def check_notebook(api):
     assert restored["payload"]["answer_id"] == (await api("GET", f"/threads/{restored['parent_id']}/messages"))[0]["id"]
     job, = await db.fetch_all("SELECT ref_id FROM jobs WHERE kind='ingest' AND notebook_id=:n", {"n": copy})
     assert job["ref_id"] != source["id"]
+    restored_note, = await api("GET", f"/notebooks/{copy}/notes")
+    assert restored_note["citations"] == [{**citation, "source_id": job["ref_id"]}]
     await ingest.ingest_source(job["ref_id"])
     assert {r["notebook_id"] for r in await api("GET", "/study/search?q=moraine")} == {nid, copy}
 
