@@ -10,7 +10,8 @@ import 'rich_content.dart';
 class StudyDesk extends StatefulWidget {
   final Widget child;
   final String? course;
-  const StudyDesk({required this.child, this.course, super.key});
+  final int? questionIndex;
+  const StudyDesk({required this.child, this.course, this.questionIndex, super.key});
   @override
   State<StudyDesk> createState() => _Desk();
 }
@@ -128,10 +129,21 @@ class _Desk extends State<StudyDesk> {
         }
       });
     }
+    setState(_clearPane);
+  }
+
+  void _clearPane() {
+    active = null;
     _reading = null;
     _fullAt = null;
     _splitAt = null;
-    setState(() => active = null);
+  }
+
+  @override
+  void didUpdateWidget(StudyDesk oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Keep each draft, but never carry the previous question's pane or scroll anchor to a new one.
+    if (oldWidget.questionIndex != widget.questionIndex) _clearPane();
   }
 
   @override
@@ -191,7 +203,7 @@ class _Desk extends State<StudyDesk> {
         _reading = pos;
         _fullAt = pos.pixels;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !anchor.mounted || !box.attached || !pos.hasPixels) return;
+          if (!mounted || active != thread || !anchor.mounted || !box.attached || !pos.hasPixels) return;
           final delta = box.localToGlobal(Offset(0, box.size.height * fraction)).dy - loc;
           pos.jumpTo((pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent));
           _splitAt = pos.pixels;

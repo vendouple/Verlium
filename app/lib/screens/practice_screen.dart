@@ -29,7 +29,7 @@ class _PracticeState extends State<PracticeScreen> {
 
   int i = 0;
   bool busy = false, submitted = false;
-  String? error;
+  String? error, submissionError;
   Timer? timer;
   bool get exam => widget.minutes > 0;
   Duration get remaining => deadline.difference(DateTime.now());
@@ -85,16 +85,21 @@ class _PracticeState extends State<PracticeScreen> {
     );
   }
 
-  Future<void> _work(Future<void> Function() job) async {
+  Future<void> _work(Future<void> Function() job, {bool submitting = false}) async {
     if (busy) return;
     setState(() {
       busy = true;
       error = null;
+      if (submitting) submissionError = null;
     });
     try {
       await job();
     } catch (e) {
-      error = e.toString();
+      if (submitting) {
+        submissionError = e.toString();
+      } else {
+        error = e.toString();
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -122,7 +127,7 @@ class _PracticeState extends State<PracticeScreen> {
           id: session,
         );
       }
-    });
+    }, submitting: true);
   }
 
   @override
@@ -160,6 +165,7 @@ class _PracticeState extends State<PracticeScreen> {
         body: SafeArea(
           child: StudyDesk(
             course: widget.course,
+            questionIndex: i,
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 850),
@@ -168,15 +174,17 @@ class _PracticeState extends State<PracticeScreen> {
                   children: [
                     if (submitted)
                       Text(
-                        'Graded ${grades.length} / ${answers.length}  ·  ${(score / answers.length).round()}% overall',
+                        'Graded ${grades.length} / ${answers.length}'
+                        '${grades.length == answers.length ? '  ·  ${(score / answers.length).round()}% overall' : ''}',
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     if (busy) const LinearProgressIndicator(),
-                    if (error != null)
+                    if (submissionError != null)
                       ListTile(
-                        title: Text(error!),
-                        trailing: submitted ? TextButton(onPressed: _finish, child: const Text('Retry')) : null,
+                        title: Text(submissionError!),
+                        trailing: TextButton(onPressed: busy ? null : _finish, child: const Text('Retry')),
                       ),
+                    if (error != null) ListTile(title: Text(error!)),
                     Wrap(
                       spacing: 6,
                       children: [
