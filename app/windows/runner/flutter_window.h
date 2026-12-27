@@ -28,6 +28,7 @@ class FlutterWindow : public Win32Window {
  private:
   NOTIFYICONDATAW tray_{};
   bool tray_enabled_ = false;
+  bool hotkey_registered_ = false;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> companion_;
   void ConfigureTray(bool enable);
   // The project to run.

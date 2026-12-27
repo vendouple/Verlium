@@ -1,25 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../state/companion.dart';
 import '../state/planner_store.dart';
 import '../theme.dart';
 import '../widgets/activity_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/logo.dart';
 import '../widgets/notebook_icon.dart';
+import '../widgets/planner_dialogs.dart';
 import '../widgets/planner_widgets.dart';
 import '../widgets/settings_menu.dart';
 import '../widgets/update_banner.dart';
 import 'notebook_screen.dart';
 import 'planner_screen.dart';
 import 'study_screen.dart';
-import 'companion_screen.dart';
-import 'dart:io';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../widgets/planner_dialogs.dart';
-import 'package:flutter/services.dart';
 
 final dateFmt = DateFormat('MMM d, y');
 
@@ -37,56 +37,24 @@ class _HomeScreenState extends State<HomeScreen> {
   String _query = '';
   final _planner = PlannerStore();
 
+  late final _device = DeviceCompanion(
+    planner: _planner,
+    alert: (message) => toast(context, message),
+    capture: (text, filename, bytes) =>
+        showCaptureDialog(context, _planner, initial: text, filename: filename, bytes: bytes),
+  );
+
   @override
   void initState() {
     super.initState();
     _load();
-    _planner.addListener(_plannerChanged);
     _planner.load();
-    _native();
-  }
-
-  final _shown=<String>{};
-  void _plannerChanged(){
-    if(!mounted||_planner.loading)return;
-    if(Platform.isAndroid){
-      final count=_planner.items.where((i)=>i.isDeadline&&!i.done).length;
-      companionChannel.invokeMethod('widget','$count open tasks').catchError((_){});
-    }
-    if(Platform.isWindows){
-      for(final item in _planner.reminders){
-        if(_shown.add('${item.id}:${item.remindAt}')){
-          companionChannel.invokeMethod('notify',item.title).catchError((_){});
-        }
-      }
-    }
-  }
-
-  Future<void> _native()async{
-    companionChannel.setMethodCallHandler((call)async{
-      if(!mounted||call.method!='capture')return;
-      final data=call.arguments as Map?;
-      if(data?['error']!=null){toast(context,data!['error']);return;}
-      await showCaptureDialog(context,_planner,initial:data?['text']??'',filename:data?['filename'],bytes:data?['bytes']);
-    });
-    try{
-      if(Platform.isWindows){
-        final prefs=await SharedPreferences.getInstance();
-        if(mounted)await companionChannel.invokeMethod('tray',prefs.getBool('tray')??false);
-      }else if(Platform.isAndroid){
-        await companionChannel.invokeMethod('ready');
-        final prefs=await SharedPreferences.getInstance();
-        if(prefs.getBool('shortcut')==true){
-          await companionChannel.invokeMethod('captureShortcut',{'enabled':true,'ask':false});
-        }
-      }
-    }on MissingPluginException catch(_){}
+    unawaited(_device.start());
   }
 
   @override
   void dispose() {
-    companionChannel.setMethodCallHandler(null);
-    _planner.removeListener(_plannerChanged);
+    unawaited(_device.stop());
     _planner.dispose();
     super.dispose();
   }

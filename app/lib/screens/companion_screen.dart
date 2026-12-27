@@ -1,17 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../state/companion.dart';
 import '../state/study.dart';
 import '../state/planner_store.dart';
 import '../api/api.dart';
 import 'lexue_screen.dart';
 import '../widgets/common.dart';
 import '../widgets/planner_dialogs.dart';
-
-const companionChannel = MethodChannel('verlium/companion');
 
 class CompanionScreen extends StatefulWidget {
   final PlannerStore planner;
@@ -55,24 +53,19 @@ class _CompanionState extends State<CompanionScreen> {
       prefs['offset'] = DateTime.now().timeZoneOffset.inMinutes;
       await Study.put('settings', prefs, id: 'companion');
       if (Platform.isWindows) {
-        await companionChannel.invokeMethod('tray', tray);
-        await companionChannel.invokeMethod('startup', startup);
         final local = await SharedPreferences.getInstance();
+        final registered = await DeviceCompanion.setTray(tray);
         await local.setBool('tray', tray);
+        await DeviceCompanion.channel.invokeMethod<void>('startup', startup);
         await local.setBool('startup', startup);
+        if (!registered) error = DeviceCompanion.hotkeyWarning;
       }
       if (Platform.isAndroid) {
-        final accepted =
-            await companionChannel.invokeMethod<bool>('captureShortcut', {'enabled': shortcut, 'ask': true}) ??
-            false;
+        final accepted = await DeviceCompanion.setShortcut(shortcut, ask: true);
         if (!accepted) shortcut = false;
         final local = await SharedPreferences.getInstance();
         await local.setBool('shortcut', shortcut);
-        if (!accepted) {
-          throw Exception(
-            'Enable notifications in Android settings for quick capture. Other preferences were saved.',
-          );
-        }
+        if (!accepted) error = DeviceCompanion.shortcutWarning;
       }
       if (mounted) toast(context, 'Preferences saved');
     } catch (e) {
@@ -174,13 +167,13 @@ class _CompanionState extends State<CompanionScreen> {
             if (Platform.isWindows) ...[
               SwitchListTile(
                 value: tray,
-                onChanged: (v) => setState(() => tray = v),
+                onChanged: busy ? null : (v) => setState(() => tray = v),
                 title: const Text('Keep running in the tray'),
                 subtitle: const Text('Ctrl + Alt + V opens quick capture.'),
               ),
               SwitchListTile(
                 value: startup,
-                onChanged: (v) => setState(() => startup = v),
+                onChanged: busy ? null : (v) => setState(() => startup = v),
                 title: const Text('Start with Windows'),
               ),
             ],

@@ -6,6 +6,7 @@
 namespace {
 constexpr UINT kTrayMessage = WM_APP + 100;
 constexpr int kHotKey = 301;
+const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
 bool SetStartup(bool enable) {
   HKEY key;
@@ -30,23 +31,26 @@ bool SetStartup(bool enable) {
 }
 
 void FlutterWindow::ConfigureTray(bool enable) {
-  if (tray_enabled_ == enable) return;
   if (!enable) {
-    UnregisterHotKey(GetHandle(), kHotKey);
-    Shell_NotifyIconW(NIM_DELETE, &tray_);
+    if (hotkey_registered_) UnregisterHotKey(GetHandle(), kHotKey);
+    if (tray_enabled_) Shell_NotifyIconW(NIM_DELETE, &tray_);
+    hotkey_registered_ = false;
     tray_enabled_ = false;
     return;
   }
-  tray_.cbSize = sizeof(tray_);
-  tray_.hWnd = GetHandle();
-  tray_.uID = 1;
-  tray_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-  tray_.uCallbackMessage = kTrayMessage;
-  tray_.hIcon = LoadIconW(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
-  wcscpy_s(tray_.szTip, L"Verlium");
-  if (Shell_NotifyIconW(NIM_ADD, &tray_)) {
-    tray_enabled_ = true;
-    RegisterHotKey(GetHandle(), kHotKey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V');
+  if (!tray_enabled_) {
+    tray_.cbSize = sizeof(tray_);
+    tray_.hWnd = GetHandle();
+    tray_.uID = 1;
+    tray_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    tray_.uCallbackMessage = kTrayMessage;
+    tray_.hIcon = LoadIconW(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+    wcscpy_s(tray_.szTip, L"Verlium");
+    tray_enabled_ = Shell_NotifyIconW(NIM_ADD, &tray_) != FALSE;
+  }
+  if (tray_enabled_ && !hotkey_registered_) {
+    hotkey_registered_ =
+        RegisterHotKey(GetHandle(), kHotKey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V') != FALSE;
   }
 }
 
@@ -81,6 +85,8 @@ bool FlutterWindow::OnCreate() {
       const bool enable = std::get<bool>(*call.arguments());
       ConfigureTray(enable);
       if (enable != tray_enabled_) { result->Error("tray", "Tray unavailable"); return; }
+      result->Success(flutter::EncodableValue(hotkey_registered_));
+      return;
     } else if (call.method_name() == "startup") {
       if (!SetStartup(std::get<bool>(*call.arguments()))) {
         result->Error("startup", "Could not update Windows startup"); return;
@@ -139,12 +145,23 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  // Explorer drops notification icons on restart. Keep a hidden window recoverable.
+  if (kTaskbarCreated && message == kTaskbarCreated && tray_enabled_) {
+    tray_enabled_ = false;
+    ConfigureTray(true);
+    if (!tray_enabled_) {
+      ConfigureTray(false);
+      ShowWindow(hwnd, SW_RESTORE);
+    }
+    return 0;
+  }
+
   switch (message) {
     case WM_CLOSE:
       if (tray_enabled_) { ShowWindow(hwnd, SW_HIDE); return 0; }
       break;
     case WM_HOTKEY:
-      if (wparam == kHotKey && companion_) {
+      if (wparam == kHotKey && hotkey_registered_ && companion_) {
         ShowWindow(hwnd, SW_RESTORE);
         SetForegroundWindow(hwnd);
         companion_->InvokeMethod("capture", nullptr);
