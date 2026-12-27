@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile
@@ -152,13 +153,29 @@ async def search(q: str = Query(min_length=1, max_length=200)):
     return results
 
 
+def _portable_discussion(payload: dict) -> dict:
+    """Keep the conversation text without device drafts or references to uploaded chat files."""
+    def text_only(key, fields):
+        entries = payload.get(key)
+        if not isinstance(entries, list):
+            return []
+        return [{k: entry[k] for k in fields if k in entry} for entry in entries if isinstance(entry, dict)]
+
+    return {
+        **{k: payload[k] for k in ("id", "thread_id", "answer_id", "parent_title", "answer", "created_at")
+           if k in payload},
+        "context": text_only("context", ("role", "content")),
+        "messages": text_only("messages", ("id", "role", "content", "summary", "citations")),
+    }
+
+
 @router.get("/snapshot/{nid}")
 async def snapshot(nid: str):
     """Portable text snapshot. Never contains provider settings, tokens or binary files."""
     result = {"format": "verlium-3", "notebook": await get_or_404(nid)}
     for table, cols in {
         "sources": "id,title,kind,url,content,summary,sha256,updated_at",
-        "notes": "id,title,content,citations",
+        "notes": "id,kind,title,content,citations",
         "chat_threads": "id,title",
         "chat_messages": "id,thread_id,role,content,citations,created_at",
         "studio_outputs": "id,title,type,content",
@@ -166,6 +183,16 @@ async def snapshot(nid: str):
     }.items():
         result[table] = await db.fetch_all(f"SELECT {cols} FROM {table} WHERE notebook_id=:nb AND deleted=0"
                                           + (" ORDER BY created_at" if table == "chat_messages" else ""), {"nb": nid})
+    for r in result["study_records"]:
+        if r["kind"] == "subchat":
+            r["payload"] = _portable_discussion(r["payload"])
+    for source in result["sources"]:
+        # A newly queued URL can still have the full signed link as its title.
+        url = source.get("url")
+        if url and any(part in url for part in ("?", "#", "@")):
+            if source.get("title") == url[:1000]:
+                source["title"] = "Web source"
+            source["url"] = None
     return result
 
 
@@ -375,23 +402,71 @@ class Archive(BaseModel):
     study_records: list[dict] = []
 
 
+def _archive_ids(body: Archive) -> dict[str, str]:
+    ids = {}
+    if body.notebook.get("emoji") is not None and not isinstance(body.notebook["emoji"], str):
+        raise HTTPException(422, "Invalid notebook icon")
+    for group in (body.sources, body.notes, body.chat_threads, body.chat_messages, body.studio_outputs,
+                  body.study_records):
+        for row in group:
+            key = row.get("id")
+            if not isinstance(key, str) or not key or key in ids:
+                raise HTTPException(422, "A backup entry has a missing or duplicate id")
+            for name in ("title", "kind", "thread_id", "parent_id"):
+                if row.get(name) is not None and not isinstance(row[name], str):
+                    raise HTTPException(422, f"Invalid {name} in backup")
+            if group is not body.studio_outputs and row.get("content") is not None and not isinstance(row["content"], str):
+                raise HTTPException(422, "Invalid text in backup")
+            ids[key] = db.new_id()
+    tagged = set()
+    for row in body.study_records:
+        parent = row.get("parent_id")
+        if not isinstance(row.get("payload"), dict):
+            raise HTTPException(422, "Invalid study record in backup")
+        if row.get("kind") == "attempt":
+            try:
+                Attempt.model_validate(row["payload"])
+            except ValidationError:
+                raise HTTPException(422, "Invalid review in backup")
+        if row.get("kind") == "tags" and parent in ids:
+            # The Library updates one tag record per source using this deterministic key.
+            if parent in tagged:
+                raise HTTPException(422, "Duplicate tags for a source in backup")
+            tagged.add(parent)
+            ids[row["id"]] = "tags:" + ids[parent]
+    return ids
+
+
+def _restored_parent(row: dict, ids: dict[str, str]) -> str | None:
+    """StudyPassage keys include lesson indexes, practice steps or review labels."""
+    parent = row.get("parent_id")
+    if parent in ids or not parent or row["kind"] != "followup":
+        return ids.get(parent)
+    prefix, sep, rest = parent.partition(":")
+    if prefix in ("answer", "review", "history") and rest in ids:
+        return prefix + sep + ids[rest]
+    if prefix in ids and sep:
+        return ids[prefix] + sep + rest
+    return None
+
+
 @router.post("/import")
 async def import_snapshot(body: Archive):
     """Restore as a separate notebook. Do not execute links or restore remote blob paths."""
     nid = db.new_id()
-    ids = {row["id"]: db.new_id() for group in (body.sources, body.notes, body.chat_threads, body.chat_messages,
-                                               body.studio_outputs, body.study_records) for row in group
-           if isinstance(row.get("id"), str)}
-    if any(row.get("id") not in ids for group in (body.sources, body.notes, body.chat_threads, body.chat_messages,
-                                                 body.studio_outputs, body.study_records) for row in group):
-        raise HTTPException(422, "An archive entry is missing its id")
+    ids = _archive_ids(body)
+    threads = {t["id"] for t in body.chat_threads}
+    answers = {m["id"]: m.get("thread_id") for m in body.chat_messages if m.get("role") == "assistant"}
 
-    def remap(value):
+    def remap(value, field=None):
         if isinstance(value, dict):
-            return {k: remap(v) for k, v in value.items()}
+            return {k: remap(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [remap(v) for v in value]
-        return ids.get(value, value) if isinstance(value, str) else value
+            return [remap(v, field) for v in value]
+        # A student's answer or quoted text may itself equal an identifier.
+        if field in ("id", "answer_id", "thread_id", "source_id", "source_ids", "note_id") and isinstance(value, str):
+            return ids.get(value, value)
+        return value
 
     async with db.pool().acquire() as conn:
         async def insert(table, **fields):
@@ -402,7 +477,8 @@ async def import_snapshot(body: Archive):
             with conn.cursor() as c:
                 await c.execute(f"INSERT INTO {table} ({cols}) VALUES ({placeholders})", db._bind(c, binds))
 
-        await insert("notebooks", id=nid, title=(str(body.notebook.get("title", ""))[:150] + " (restored)"))
+        await insert("notebooks", id=nid, title=(str(body.notebook.get("title", ""))[:150] + " (restored)"),
+                     emoji=body.notebook.get("emoji"))
         for s in body.sources:
             if s.get("content"):
                 sid = ids[s["id"]]
@@ -410,29 +486,34 @@ async def import_snapshot(body: Archive):
                 await insert("jobs", id=db.new_id(), kind="ingest", notebook_id=nid, ref_id=sid, payload={})
         for n in body.notes:
             text = n.get("content") or ""
-            for other in body.notes:
-                text = text.replace(f"verlium:note/{other['id']}", f"verlium:note/{ids[other['id']]}")
+            text = re.sub(r"verlium:note/([^\s)]+)", lambda m: "verlium:note/" + ids.get(m[1], m[1]), text)
             await insert("notes", id=ids[n["id"]], notebook_id=nid, title=n.get("title"),
-                         content=text, citations=remap(n.get("citations") or []))
+                         kind=n.get("kind") or "note", content=text, citations=remap(n.get("citations") or []))
         for t in body.chat_threads:
             await insert("chat_threads", id=ids[t["id"]], notebook_id=nid, title=t.get("title") or "Restored")
         for m in body.chat_messages:
-            if m.get("role") in ("user", "assistant") and m.get("thread_id") in ids:
-                await insert("chat_messages", id=ids[m["id"]], notebook_id=nid, thread_id=ids[m["thread_id"]],
+            if m.get("role") in ("user", "assistant") and (m.get("thread_id") is None or m["thread_id"] in threads):
+                await insert("chat_messages", id=ids[m["id"]], notebook_id=nid, thread_id=ids.get(m.get("thread_id")),
                              role=m["role"], content=m.get("content"), citations=remap(m.get("citations") or []))
         for o in body.studio_outputs:
             if o.get("type") in ("quiz", "flashcards", "mindmap", "table", "report") and o.get("content"):
                 await insert("studio_outputs", id=ids[o["id"]], notebook_id=nid, type=o["type"], title=o.get("title"),
                              content=remap(o["content"]), status="ready", progress=100)
         for r in body.study_records:
-            if r.get("kind") == "attempt":
-                try:
-                    Attempt.model_validate(r.get("payload"))
-                except ValidationError:
-                    raise HTTPException(422, "Invalid review in backup")
             if r.get("kind") in ("attempt", "bookmark", "annotation", "tags", "session", "subchat", "link", "lesson", "followup"):
+                payload = r["payload"]
+                if r["kind"] in ("subchat", "bookmark"):
+                    parent = r.get("parent_id")
+                    answer_id = payload.get("answer_id")
+                    if parent not in threads or not isinstance(answer_id, str) or answers.get(answer_id) != parent:
+                        continue  # Never link an orphan to a different notebook.
+                    if r["kind"] == "subchat":
+                        payload = _portable_discussion({**payload, "id": r["id"], "thread_id": parent})
+                if r["kind"] == "annotation" and "rect" in payload:
+                    # The restored source is text. Keep the note accessible without a PDF viewer.
+                    payload = {k: v for k, v in payload.items() if k != "rect"}
                 await insert("study_records", id=ids[r["id"]], notebook_id=nid, kind=r["kind"],
-                             parent_id=ids.get(r.get("parent_id")), payload=remap(r["payload"]))
+                             parent_id=_restored_parent(r, ids), payload=remap(payload))
         await conn.commit()
     return {"id": nid}
 
