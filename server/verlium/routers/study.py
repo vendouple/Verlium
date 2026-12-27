@@ -37,7 +37,7 @@ class Record(BaseModel):
 
 @router.get("/records")
 async def records(kind: Kind, notebook_id: str | None = None):
-    where = "kind=:k AND deleted=0 AND (notebook_id IS NULL OR notebook_id IN (SELECT id FROM notebooks WHERE deleted=0))"
+    where = f"kind=:k AND deleted=0 AND {db.ACTIVE_OR_GLOBAL}"
     args = {"k": kind}
     if notebook_id:
         where += " AND notebook_id=:nb"
@@ -51,18 +51,16 @@ async def lessons(notebook_id: str | None = None, latest: bool = False):
     """List titles without sending every transcript when the dashboard opens."""
     condition = "" if latest else " AND NVL(notebook_id,'-')=NVL(:nb,'-')"
     return await db.fetch_all(
-        """SELECT id,notebook_id,JSON_VALUE(payload,'$.title' RETURNING VARCHAR2(500) TRUNCATE) title,updated_at
-           FROM study_records WHERE kind='lesson' AND deleted=0 AND
-           (notebook_id IS NULL OR notebook_id IN (SELECT id FROM notebooks WHERE deleted=0))"""
+        f"""SELECT id,notebook_id,JSON_VALUE(payload,'$.title' RETURNING VARCHAR2(500) TRUNCATE) title,updated_at
+           FROM study_records WHERE kind='lesson' AND deleted=0 AND {db.ACTIVE_OR_GLOBAL}"""
         + condition + " ORDER BY updated_at DESC" + (" FETCH FIRST 1 ROW ONLY" if latest else ""),
         {} if latest else {"nb": notebook_id})
 
 
 @router.get("/lessons/{rid}")
 async def lesson(rid: str):
-    row = await db.fetch_one("""SELECT id,notebook_id,payload FROM study_records WHERE id=:id
-                              AND kind='lesson' AND deleted=0 AND
-                              (notebook_id IS NULL OR notebook_id IN (SELECT id FROM notebooks WHERE deleted=0))""",
+    row = await db.fetch_one(f"""SELECT id,notebook_id,payload FROM study_records WHERE id=:id
+                              AND kind='lesson' AND deleted=0 AND {db.ACTIVE_OR_GLOBAL}""",
                              {"id": rid})
     if not row:
         raise HTTPException(404, "This conversation is no longer available.")
@@ -119,7 +117,12 @@ async def save_record(body: Record):
 
 @router.delete("/records/{rid}")
 async def remove_record(rid: str):
-    await db.execute("UPDATE study_records SET deleted=1,payload=:empty WHERE id=:id", {"empty": {}, "id": rid})
+    changed = await db.execute(f"UPDATE study_records SET deleted=1,payload=:empty WHERE id=:id AND {db.ACTIVE_OR_GLOBAL}",
+                               {"empty": {}, "id": rid})
+    # A never-synced draft can be discarded. Retain a pending offline deletion
+    # when its notebook is in Trash so it can be retried after restoration.
+    if not changed and await db.fetch_one("SELECT id FROM study_records WHERE id=:id", {"id": rid}):
+        raise HTTPException(404, "Notebook not found")
     return {"ok": True}
 
 
@@ -227,7 +230,8 @@ def grade_result(data):
 
 async def material(body: Tutor):
     if body.source:
-        row = await db.fetch_one("SELECT title,content FROM sources WHERE id=:s AND notebook_id=:n AND deleted=0",
+        row = await db.fetch_one("SELECT title,content FROM sources WHERE id=:s AND notebook_id=:n AND deleted=0 "
+                                 f"AND {db.IN_ACTIVE_NOTEBOOK}",
                                  {"s": body.source, "n": body.course})
         if not row or not row["content"]:
             raise HTTPException(400, "Choose a processed source with readable text")
@@ -378,7 +382,7 @@ async def tutor(body: Tutor):
 @router.get("/usage")
 async def usage():
     messages = await db.fetch_all("SELECT steps FROM chat_messages WHERE role='assistant' AND deleted=0 "
-                                  "AND notebook_id IN (SELECT id FROM notebooks WHERE deleted=0) "
+                                  f"AND {db.IN_ACTIVE_NOTEBOOK} "
                                   "ORDER BY created_at DESC FETCH FIRST 1000 ROWS ONLY")
     totals = {}
     for row in messages:
@@ -590,8 +594,8 @@ async def pdf_copy(sid: str, page: int | None = Query(None, ge=1)):
     import asyncio
     from fastapi import Response
     from .. import blobs, export
-    row = await db.fetch_one("""SELECT blob_key,notebook_id FROM sources WHERE id=:sid AND kind='pdf'
-        AND deleted=0 AND notebook_id IN (SELECT id FROM notebooks WHERE deleted=0)""", {"sid": sid})
+    row = await db.fetch_one(f"""SELECT blob_key,notebook_id FROM sources WHERE id=:sid AND kind='pdf'
+        AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}""", {"sid": sid})
     if not row or not row["blob_key"]:
         raise HTTPException(404, "The original PDF isn't available.")
     records = await db.fetch_all("""SELECT payload FROM study_records WHERE kind='annotation'

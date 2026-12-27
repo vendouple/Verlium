@@ -10,10 +10,12 @@ from pathlib import Path
 import httpx
 import oracledb
 import pytest
+from fastapi import HTTPException
 
-from verlium import db, ingest, migrate
+from verlium import db, ingest, migrate, rag, worker
 from verlium.config import get_settings
 from verlium.main import app
+from verlium.routers import study
 
 
 def upgrade():
@@ -117,10 +119,51 @@ async def check_notebook(api):
     await ingest.ingest_source(job["ref_id"])
     assert {r["notebook_id"] for r in await api("GET", "/study/search?q=moraine")} == {nid, copy}
 
+    # Old client IDs, including a source ID from the copy, must never cross notebooks.
+    sid = source["id"]
+    selected = [sid, job["ref_id"]]
+    paper = study.Tutor(mode="paper", course=nid, source=sid, question="Read this worksheet.")
+    assert "moraine" in await study.material(paper)
+    for budget in (60000, 100):
+        assert {c.source_id for c in await rag.retrieve(nid, "", selected, budget)} == {sid}
+    note = await api("POST", notebook + "/notes", json={"content": "Striations"})
+    removed = await api("POST", notebook + "/notes", json={"content": "Discard this"})
+    await api("DELETE", "/notes/" + removed["id"])
+    oid = db.new_id()
+    await db.execute("INSERT INTO studio_outputs (id, notebook_id, type, status, title, content) "
+                     "VALUES (:i,:nb,'quiz','ready','Ice',:data)",
+                     {"i": oid, "nb": nid, "data": {"questions": ["What is a glacier?"]}})
+    await api("POST", f"/notebooks/{copy}/sources/text", status=409, json={"id": sid, "text": "Unrelated"})
+    await api("POST", f"/notebooks/{copy}/notes", status=409, json={"id": note["id"]})
+
     await api("DELETE", notebook)
     assert not await records("attempt") and (await api("GET", "/study/trash"))[0]["id"] == nid
+    for part in ("sources", "threads", "notes", "studio"):
+        assert await api("GET", f"{notebook}/{part}", headers=old) == []
+    assert await api("GET", messages, headers=old) == []
+    for path in (f"/sources/{sid}", f"/studio/{oid}", f"/threads/{tid}", "/notes/" + note["id"],
+                 f"/study/records/{aside}", notebook + "/chat"):
+        await api("DELETE", path, status=404)
+    for path in (f"/sources/{sid}?content=true", f"/studio/{oid}", f"/study/snapshot/{nid}"):
+        await api("GET", path, status=404)
+    await api("PATCH", "/notes/" + note["id"], json={"content": "Stale change"}, status=404)
+    await api("PATCH", f"/threads/{tid}", json={"title": "Stale name"}, status=404)
+    assert not await rag.retrieve(nid, "", selected, 60000)
+    with pytest.raises(HTTPException) as unavailable:
+        await study.material(paper)
+    assert unavailable.value.status_code == 400
     await api("GET", f"/study/lessons/{lesson}", status=404)
+    # Ingestion was run directly above, so both notebooks still have an enqueue record.
+    assert (await worker._claim())["notebook_id"] == copy
+    assert await worker._claim() is None
     await api("POST", f"/study/restore/{nid}")
+    assert (await worker._claim())["notebook_id"] == nid
+    assert [n["content"] for n in await api("GET", notebook + "/notes")] == ["Striations"]
+    assert (await api("GET", f"/studio/{oid}"))["title"] == "Ice"
+    assert (await api("GET", messages))[0]["id"] == aid
+    assert (await api("GET", f"/sources/{sid}"))["status"] == "ready"
+    assert "moraine" in await study.material(paper)
+    assert {c.source_id for c in await rag.retrieve(nid, "", selected, 60000)} == {sid}
     assert (await records("attempt"))[0]["payload"]["percent"] == 60
     await api("DELETE", f"/study/records/{aside}")
     await api("POST", "/study/records", status=409, json=discussion)

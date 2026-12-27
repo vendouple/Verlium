@@ -41,7 +41,8 @@ async def _claim() -> dict | None:
             out = cur.var(str)
             await cur.execute(
                 "UPDATE jobs SET status='running', attempts=attempts+1 WHERE status='queued' AND id = "
-                "(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FETCH FIRST 1 ROWS ONLY) "
+                f"(SELECT id FROM jobs WHERE status='queued' AND {db.ACTIVE_OR_GLOBAL} "
+                "ORDER BY created_at FETCH FIRST 1 ROWS ONLY) "
                 "RETURNING id INTO :out", {"out": out})
             jid = (out.getvalue() or [None])[0]
         await conn.commit()

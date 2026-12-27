@@ -29,8 +29,9 @@ class StudioPatch(BaseModel):
     unread: bool | None = None
 
 
-async def _get(oid: str) -> dict:
-    row = await db.fetch_one(f"SELECT {COLS} FROM studio_outputs WHERE id=:id AND deleted=0", {"id": oid})
+async def _get(oid: str, cols: str = COLS) -> dict:
+    row = await db.fetch_one(f"SELECT {cols} FROM studio_outputs WHERE id=:id AND deleted=0 "
+                             f"AND {db.IN_ACTIVE_NOTEBOOK}", {"id": oid})
     if not row:
         raise HTTPException(404, "Output not found")
     return row
@@ -39,7 +40,7 @@ async def _get(oid: str) -> dict:
 @router.get("/notebooks/{nid}/studio")
 async def list_outputs(nid: str):
     return await db.fetch_all(f"SELECT {COLS} FROM studio_outputs WHERE notebook_id=:nb AND deleted=0 "
-                              "ORDER BY created_at DESC", {"nb": nid})
+                              f"AND {db.IN_ACTIVE_NOTEBOOK} ORDER BY created_at DESC", {"nb": nid})
 
 
 @router.post("/notebooks/{nid}/studio")
@@ -90,15 +91,17 @@ async def retry_output(oid: str):
 
 @router.delete("/studio/{oid}")
 async def delete_output(oid: str):
-    await db.execute("UPDATE studio_outputs SET deleted=1 WHERE id=:id", {"id": oid})
+    if not await db.execute(f"UPDATE studio_outputs SET deleted=1 WHERE id=:id AND {db.IN_ACTIVE_NOTEBOOK}",
+                            {"id": oid}):
+        raise HTTPException(404, "Output not found")
     return {"ok": True}
 
 
 @router.get("/studio/{oid}/media")
 async def output_media(oid: str):
     """Supports HTTP Range so players can seek. Players pass ?token= since they can't set headers."""
-    row = await db.fetch_one("SELECT blob_key, mime, title FROM studio_outputs WHERE id=:id AND deleted=0", {"id": oid})
-    if not row or not row["blob_key"]:
+    row = await _get(oid, "blob_key, mime, title")
+    if not row["blob_key"]:
         raise HTTPException(404, "No media for this output")
     ext = row["blob_key"].rsplit(".", 1)[-1]
     return FileResponse(blobs.path_for(row["blob_key"]), media_type=row["mime"],
@@ -108,8 +111,8 @@ async def output_media(oid: str):
 @router.get("/studio/{oid}/asset/{index}")
 async def output_asset(oid: str, index: int):
     """Per-slide images of a Slide Deck (content.slides[i].image)."""
-    row = await db.fetch_one("SELECT content FROM studio_outputs WHERE id=:id AND deleted=0", {"id": oid})
-    slides = ((row or {}).get("content") or {}).get("slides") or []
+    row = await _get(oid, "content")
+    slides = (row.get("content") or {}).get("slides") or []
     if not 0 <= index < len(slides) or not slides[index].get("image"):
         raise HTTPException(404, "No such slide")
     return FileResponse(blobs.path_for(slides[index]["image"]), media_type="image/png")

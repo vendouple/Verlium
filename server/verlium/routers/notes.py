@@ -30,14 +30,17 @@ class NotePatch(BaseModel):
 @router.get("/notebooks/{nid}/notes")
 async def list_notes(nid: str):
     return await db.fetch_all(f"SELECT {NOTE_COLS} FROM notes WHERE notebook_id=:id AND deleted=0 "
-                              "ORDER BY created_at DESC", {"id": nid})
+                              f"AND {db.IN_ACTIVE_NOTEBOOK} ORDER BY created_at DESC", {"id": nid})
 
 
 @router.post("/notebooks/{nid}/notes")
 async def create_note(nid: str, body: NoteIn):
     await get_or_404(nid)
     note_id = body.id or db.new_id()
-    if not await db.fetch_one("SELECT id FROM notes WHERE id=:id", {"id": note_id}):
+    existing = await db.fetch_one("SELECT notebook_id,deleted FROM notes WHERE id=:id", {"id": note_id})
+    if existing and (existing["notebook_id"] != nid or existing["deleted"]):
+        raise HTTPException(409, "Note was deleted or belongs to another notebook")
+    if not existing:
         await db.execute(
             "INSERT INTO notes (id, notebook_id, kind, title, content, citations) VALUES (:id, :nb, :k, :t, :c, :cit)",
             {"id": note_id, "nb": nid, "k": body.kind, "t": (body.title or "New note")[:1000], "c": body.content,
@@ -47,7 +50,8 @@ async def create_note(nid: str, body: NoteIn):
 
 @router.patch("/notes/{note_id}")
 async def update_note(note_id: str, body: NotePatch):
-    note = await db.fetch_one(f"SELECT {NOTE_COLS} FROM notes WHERE id=:id AND deleted=0", {"id": note_id})
+    note = await db.fetch_one(f"SELECT {NOTE_COLS} FROM notes WHERE id=:id AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}",
+                              {"id": note_id})
     if not note:
         raise HTTPException(404, "Note not found")
     if body.base_version is not None and body.base_version != note["version"]:
@@ -62,5 +66,6 @@ async def update_note(note_id: str, body: NotePatch):
 
 @router.delete("/notes/{note_id}")
 async def delete_note(note_id: str):
-    await db.execute("UPDATE notes SET deleted=1 WHERE id=:id", {"id": note_id})
+    if not await db.execute(f"UPDATE notes SET deleted=1 WHERE id=:id AND {db.IN_ACTIVE_NOTEBOOK}", {"id": note_id}):
+        raise HTTPException(404, "Note not found")
     return {"ok": True}

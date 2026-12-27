@@ -14,6 +14,11 @@ oracledb.defaults.fetch_lobs = False  # CLOBs come back as str
 
 _pool: oracledb.AsyncConnectionPool | None = None
 
+# Trash keeps each child's original deletion flag. A saved child ID alone is
+# therefore insufficient to show or modify it. Some records and jobs are global.
+IN_ACTIVE_NOTEBOOK = "notebook_id IN (SELECT id FROM notebooks WHERE deleted=0)"
+ACTIVE_OR_GLOBAL = f"(notebook_id IS NULL OR {IN_ACTIVE_NOTEBOOK})"
+
 
 def connect_params(user: str | None = None, password: str | None = None) -> dict[str, Any]:
     s = get_settings()

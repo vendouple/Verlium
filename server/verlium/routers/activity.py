@@ -21,7 +21,7 @@ async def get_activity(since: int = 0):
     async def load_queued():
         rows = await db.fetch_all(
             "SELECT id, kind, notebook_id, ref_id, attempts, error FROM jobs WHERE status='queued' "
-            "ORDER BY created_at FETCH FIRST 20 ROWS ONLY")
+            f"AND {db.ACTIVE_OR_GLOBAL} ORDER BY created_at FETCH FIRST 20 ROWS ONLY")
         for r in rows:
             queued.append({"id": r["id"], "kind": r["kind"], "label": await worker.job_label(r),
                            "notebook_id": r["notebook_id"], "attempts": r["attempts"], "status": "queued",

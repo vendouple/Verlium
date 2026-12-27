@@ -32,7 +32,8 @@ def _bind_list(prefix: str, values: list[str]) -> tuple[str, dict]:
 
 
 CHUNK_COLS = ("c.id, c.source_id, s.title source_title, c.text, c.char_start, c.char_end, c.page, c.seq "
-              "FROM chunks c JOIN sources s ON s.id = c.source_id")
+              "FROM chunks c JOIN sources s ON s.id=c.source_id AND s.notebook_id=c.notebook_id "
+              "JOIN notebooks n ON n.id=s.notebook_id")
 
 
 def _chunk(r: dict) -> Chunk:
@@ -56,11 +57,15 @@ async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_c
     in_sql, binds = _bind_list("s", source_ids)
     base = {"nb": notebook_id, **binds}
     total = await db.fetch_one(
-        f"SELECT NVL(SUM(char_count), 0) n FROM sources WHERE id IN ({in_sql}) AND status='ready'", binds)
+        f"SELECT NVL(SUM(char_count), 0) n FROM sources WHERE notebook_id=:nb AND id IN ({in_sql}) "
+        f"AND status='ready' AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}", base)
+    # Device selections can be stale after Trash, restoration or a backup import.
+    # Apply the same scope to full-text, ranked and fallback retrieval.
+    chunks = (f"SELECT {CHUNK_COLS} WHERE c.notebook_id=:nb AND c.source_id IN ({in_sql}) "
+              "AND s.status='ready' AND s.deleted=0 AND n.deleted=0 ")
 
     if total and total["n"] <= budget_chars:  # everything fits: give the model the whole sources
-        rows = await db.fetch_all(f"SELECT {CHUNK_COLS} WHERE c.source_id IN ({in_sql}) "
-                                  "ORDER BY s.created_at, c.seq", binds)
+        rows = await db.fetch_all(chunks + "ORDER BY s.created_at, c.seq", base)
         return _dedupe_overlap([_chunk(r) for r in rows])
 
     ranked: dict[str, float] = {}
@@ -72,7 +77,7 @@ async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_c
     if emb:
         qv = (await emb.client().embed(emb.model_id, [query], emb.params.get("dimensions")))[0]
         rows = await db.fetch_all(
-            f"SELECT {CHUNK_COLS} WHERE c.notebook_id = :nb AND c.source_id IN ({in_sql}) AND c.embed_model = :em "
+            chunks + "AND c.embed_model = :em "
             "ORDER BY VECTOR_DISTANCE(c.embedding, :qv, COSINE) FETCH FIRST 40 ROWS ONLY",
             {**base, "em": emb.model_id, "qv": array.array("f", qv)})
         if rows:
@@ -84,15 +89,14 @@ async def retrieve(notebook_id: str, query: str, source_ids: list[str], budget_c
     tq = text_query(query)
     if tq:
         rows = await db.fetch_all(
-            f"SELECT {CHUNK_COLS} WHERE c.notebook_id = :nb AND c.source_id IN ({in_sql}) "
-            "AND CONTAINS(c.text, :tq, 1) > 0 ORDER BY SCORE(1) DESC FETCH FIRST 40 ROWS ONLY", {**base, "tq": tq})
+            chunks + "AND CONTAINS(c.text, :tq, 1) > 0 ORDER BY SCORE(1) DESC FETCH FIRST 40 ROWS ONLY",
+            {**base, "tq": tq})
         for rank, r in enumerate(rows):
             ranked[r["id"]] = ranked.get(r["id"], 0) + 1 / (k + rank)
             rows_by_id[r["id"]] = r
 
     if not ranked:  # nothing matched: fall back to the beginning of each source
-        rows = await db.fetch_all(f"SELECT {CHUNK_COLS} WHERE c.source_id IN ({in_sql}) AND c.seq < 3 "
-                                  "ORDER BY s.created_at, c.seq", binds)
+        rows = await db.fetch_all(chunks + "AND c.seq < 3 ORDER BY s.created_at, c.seq", base)
         return [_chunk(r) for r in rows]
 
     picked, used = [], 0

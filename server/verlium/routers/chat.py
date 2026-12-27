@@ -94,7 +94,7 @@ def sse(event: str, data) -> str:
 async def _adopt_orphans(nid: str) -> None:
     """Messages from before threads existed are moved into one 'Earlier chat' thread."""
     if await db.fetch_one("SELECT 1 x FROM chat_messages WHERE notebook_id=:nb AND thread_id IS NULL AND deleted=0 "
-                          "FETCH FIRST 1 ROWS ONLY", {"nb": nid}):
+                          f"AND {db.IN_ACTIVE_NOTEBOOK} FETCH FIRST 1 ROWS ONLY", {"nb": nid}):
         tid = db.new_id()
         await db.execute("INSERT INTO chat_threads (id, notebook_id, title) VALUES (:id, :nb, 'Earlier chat')",
                          {"id": tid, "nb": nid})
@@ -108,7 +108,8 @@ async def list_threads(nid: str):
     return await db.fetch_all(
         f"SELECT {', '.join('t.' + c.strip() for c in THREAD_COLS.split(','))}, "
         "(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id AND m.deleted = 0) message_count "
-        "FROM chat_threads t WHERE t.notebook_id=:nb AND t.deleted=0 ORDER BY t.updated_at DESC", {"nb": nid})
+        "FROM chat_threads t WHERE t.notebook_id=:nb AND t.deleted=0 "
+        f"AND {db.IN_ACTIVE_NOTEBOOK} ORDER BY t.updated_at DESC", {"nb": nid})
 
 
 async def _summarize_previous(nid: str, except_id: str | None = None) -> None:
@@ -132,12 +133,16 @@ async def create_thread(nid: str):
 
 @router.patch("/threads/{tid}")
 async def rename_thread(tid: str, body: ThreadPatch):
-    await db.execute("UPDATE chat_threads SET title=:t WHERE id=:id", {"t": body.title[:500], "id": tid})
+    if not await db.execute(f"UPDATE chat_threads SET title=:t WHERE id=:id AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}",
+                            {"t": body.title[:500], "id": tid}):
+        raise HTTPException(404, "Thread not found")
     return {"ok": True}
 
 
 @router.delete("/threads/{tid}")
 async def delete_thread(tid: str):
+    if not await db.fetch_one(f"SELECT id FROM chat_threads WHERE id=:id AND {db.IN_ACTIVE_NOTEBOOK}", {"id": tid}):
+        raise HTTPException(404, "Thread not found")
     await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND parent_id=:id", {"id": tid})
     await db.execute("UPDATE chat_messages SET deleted=1 WHERE thread_id=:id", {"id": tid})
     await db.execute("UPDATE chat_threads SET deleted=1 WHERE id=:id", {"id": tid})
@@ -147,7 +152,7 @@ async def delete_thread(tid: str):
 @router.get("/threads/{tid}/messages")
 async def thread_messages(tid: str, x_verlium_app: str = Header(default="")):
     rows = await db.fetch_all(f"SELECT {MSG_COLS} FROM chat_messages WHERE thread_id=:id AND deleted=0 "
-                              "ORDER BY created_at", {"id": tid})
+                              f"AND {db.IN_ACTIVE_NOTEBOOK} ORDER BY created_at", {"id": tid})
     if not compat.app_at_least(x_verlium_app, "3.0.0"):
         for row in rows:
             row["actions"] = [a for a in row.get("actions") or [] if a.get("kind") != "save"]
@@ -157,7 +162,8 @@ async def thread_messages(tid: str, x_verlium_app: str = Header(default="")):
 @router.post("/threads/{tid}/branch")
 async def branch_thread(tid: str, body: BranchIn):
     """Copy the chat up to and including this user message's answer into a new thread."""
-    src = await db.fetch_one(f"SELECT {THREAD_COLS} FROM chat_threads WHERE id=:id AND deleted=0", {"id": tid})
+    src = await db.fetch_one(f"SELECT {THREAD_COLS} FROM chat_threads WHERE id=:id AND deleted=0 "
+                             f"AND {db.IN_ACTIVE_NOTEBOOK}", {"id": tid})
     msgs = await thread_messages(tid, "3.0.0")
     at = next((i for i, m in enumerate(msgs) if m["id"] == body.message_id), None)
     if not src or at is None:
@@ -179,6 +185,7 @@ async def branch_thread(tid: str, body: BranchIn):
 
 @router.delete("/notebooks/{nid}/chat")
 async def clear_history(nid: str):
+    await get_or_404(nid)
     await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND notebook_id=:id", {"id": nid})
     await db.execute("UPDATE chat_messages SET deleted=1 WHERE notebook_id=:id", {"id": nid})
     await db.execute("UPDATE chat_threads SET deleted=1 WHERE notebook_id=:id", {"id": nid})
@@ -217,8 +224,11 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
         hist = [h.model_dump() for h in body.history[-96:]]
     else:
         thread_id = body.thread_id
-        if not thread_id or not await db.fetch_one("SELECT id FROM chat_threads WHERE id=:id AND deleted=0",
-                                                   {"id": thread_id}):
+        existing = thread_id and await db.fetch_one("SELECT notebook_id,deleted FROM chat_threads WHERE id=:id",
+                                                    {"id": thread_id})
+        if existing and (existing["notebook_id"] != nid or existing["deleted"]):
+            raise HTTPException(409, "Thread was deleted or belongs to another notebook")
+        if not existing:
             thread_id = thread_id or db.new_id()
             await db.execute("INSERT INTO chat_threads (id, notebook_id, title) VALUES (:id, :nb, :t)",
                              {"id": thread_id, "nb": nid, "t": question[:80]})
@@ -481,7 +491,8 @@ async def update_action(mid: str, aid: str, body: ActionPatch):
     """The user accepted or dismissed a chat action card."""
     if body.status not in ("accepted", "dismissed"):
         raise HTTPException(400, "status must be accepted or dismissed")
-    row = await db.fetch_one("SELECT actions FROM chat_messages WHERE id=:id AND deleted=0", {"id": mid})
+    row = await db.fetch_one(f"SELECT actions FROM chat_messages WHERE id=:id AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}",
+                             {"id": mid})
     acts = (row or {}).get("actions") or []
     hit = next((a for a in acts if a.get("id") == aid), None)
     if not row or not hit:
@@ -524,7 +535,8 @@ async def upload_attachment(nid: str, file: UploadFile):
 
 
 async def _attachment(aid: str) -> dict:
-    row = await db.fetch_one("SELECT * FROM chat_attachments WHERE id=:id AND deleted=0", {"id": aid})
+    row = await db.fetch_one(f"SELECT * FROM chat_attachments WHERE id=:id AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}",
+                             {"id": aid})
     if not row:
         raise HTTPException(404, "Attachment not found")
     return row

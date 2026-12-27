@@ -36,7 +36,8 @@ class SourcePatch(BaseModel):
 
 
 async def _get(sid: str, cols: str = SRC_COLS) -> dict:
-    row = await db.fetch_one(f"SELECT {cols} FROM sources WHERE id=:id AND deleted=0", {"id": sid})
+    row = await db.fetch_one(f"SELECT {cols} FROM sources WHERE id=:id AND deleted=0 AND {db.IN_ACTIVE_NOTEBOOK}",
+                             {"id": sid})
     if not row:
         raise HTTPException(404, "Source not found")
     return row
@@ -45,7 +46,10 @@ async def _get(sid: str, cols: str = SRC_COLS) -> dict:
 async def _create(nid: str, sid: str | None, **fields) -> dict:
     await get_or_404(nid)
     sid = sid or db.new_id()
-    if await db.fetch_one("SELECT id FROM sources WHERE id=:id", {"id": sid}):
+    existing = await db.fetch_one("SELECT notebook_id,deleted FROM sources WHERE id=:id", {"id": sid})
+    if existing:
+        if existing["notebook_id"] != nid or existing["deleted"]:
+            raise HTTPException(409, "Source was deleted or belongs to another notebook")
         return await _get(sid)  # idempotent retry from a client outbox
     cols = {"id": sid, "notebook_id": nid, **fields}
     await db.execute(f"INSERT INTO sources ({', '.join(cols)}) VALUES ({', '.join(':' + k for k in cols)})", cols)
@@ -56,7 +60,7 @@ async def _create(nid: str, sid: str | None, **fields) -> dict:
 @router.get("/notebooks/{nid}/sources")
 async def list_sources(nid: str):
     return await db.fetch_all(f"SELECT {SRC_COLS} FROM sources WHERE notebook_id=:id AND deleted=0 "
-                              "ORDER BY created_at", {"id": nid})
+                              f"AND {db.IN_ACTIVE_NOTEBOOK} ORDER BY created_at", {"id": nid})
 
 
 @router.post("/notebooks/{nid}/sources/upload")
@@ -166,6 +170,7 @@ async def update_source(sid: str, body: SourcePatch):
 
 @router.post("/notebooks/{nid}/sources/select")
 async def select_all(nid: str, selected: bool = True):
+    await get_or_404(nid)
     await db.execute("UPDATE sources SET selected=:s WHERE notebook_id=:id AND deleted=0",
                      {"s": int(selected), "id": nid})
     return {"ok": True}
