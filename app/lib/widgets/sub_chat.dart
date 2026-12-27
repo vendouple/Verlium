@@ -70,7 +70,7 @@ class SubChatView extends StatefulWidget {
 }
 
 class _SubChatViewState extends State<SubChatView> {
-  final _input = TextEditingController();
+  late final _input = TextEditingController(text: sub.draft);
   final _focus = FocusNode();
   final _scroll = ScrollController();
   bool _stick = true;
@@ -82,6 +82,7 @@ class _SubChatViewState extends State<SubChatView> {
   void initState() {
     super.initState();
     sub.addListener(_follow);
+    if (widget.page) widget.store.addListener(_checkPage);
     _scroll.addListener(() {
       if (_scroll.hasClients) _stick = _scroll.position.maxScrollExtent - _scroll.offset < 80;
     });
@@ -92,19 +93,25 @@ class _SubChatViewState extends State<SubChatView> {
     });
   }
 
+  // A delete from another device can also close a discussion while this route is open.
+  void _checkPage() {
+    if (widget.store.activeSubChat != sub && ModalRoute.isCurrentOf(context) == true) widget.onClose();
+  }
+
   @override
   void didUpdateWidget(SubChatView old) {
     super.didUpdateWidget(old);
     if (old.sub != sub) {
       old.sub.removeListener(_follow);
       sub.addListener(_follow);
-      _input.clear();
+      _input.text = sub.draft;
       _focus.requestFocus();
     }
   }
 
   @override
   void dispose() {
+    if (widget.page) widget.store.removeListener(_checkPage);
     sub.removeListener(_follow);
     _input.dispose();
     _focus.dispose();
@@ -134,9 +141,7 @@ class _SubChatViewState extends State<SubChatView> {
     final ok = await confirm(context,
         title: 'Delete this sub chat?', body: 'What was asked in it is deleted. The main chat stays as it is.', action: 'Delete');
     if (!ok || !mounted) return;
-    final page = widget.page;
-    widget.store.deleteSubChat(sub);
-    if (page && mounted) Navigator.of(context).maybePop();
+    await widget.store.deleteSubChat(sub);
   }
 
   @override
@@ -208,7 +213,7 @@ class _SubChatViewState extends State<SubChatView> {
             icon: Icon(widget.expanded ? Icons.vertical_split_outlined : Icons.open_in_full_rounded,
                 size: 20, color: v.iconMuted),
           ),
-        if (sub.messages.isNotEmpty)
+        if (sub.messages.isNotEmpty || sub.hasDraft)
           IconButton(
             tooltip: 'Delete this sub chat',
             onPressed: _delete,
@@ -252,6 +257,7 @@ class _SubChatViewState extends State<SubChatView> {
                 bindings: {const SingleActivator(LogicalKeyboardKey.enter): _send},
                 child: TextField(
                   controller: _input,
+                  onChanged: (text) => sub.draft = text,
                   focusNode: _focus,
                   minLines: 1,
                   maxLines: 6,
@@ -378,8 +384,10 @@ class _ReplyTurn extends StatelessWidget {
         child: Row(children: [
           ActivityGlyph(m.thinking.isNotEmpty ? Doing.thinking : Doing.reading, size: 18, color: v.link),
           const SizedBox(width: 8),
-          Text(m.thinking.isNotEmpty ? 'Thinking…' : 'Reading the chat and your sources…',
-              style: vText(14, 20, color: v.textMuted)),
+          Expanded(
+            child: Text(m.thinking.isNotEmpty ? 'Thinking…' : 'Reading the chat and your sources…',
+                style: vText(14, 20, color: v.textMuted)),
+          ),
         ]),
       );
     }
@@ -455,7 +463,10 @@ class SubChatChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = context.v;
-    final subs = [for (final s in store.subChatsFor(answerId)) if (s.messages.isNotEmpty) s];
+    final subs = [
+      for (final s in store.subChatsFor(answerId))
+        if (s.messages.isNotEmpty || s.hasDraft) s,
+    ];
     if (subs.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -476,12 +487,14 @@ class SubChatChips extends StatelessWidget {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Icon(Icons.subdirectory_arrow_right_rounded, size: 16, color: active ? v.onPrimaryTonal : v.link),
                       const SizedBox(width: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 260),
-                        child: Text(s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: vText(13, 18, color: active ? v.onPrimaryTonal : v.textStrong)),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 260),
+                          child: Text(s.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: vText(13, 18, color: active ? v.onPrimaryTonal : v.textStrong)),
+                        ),
                       ),
                       if (s.responding) ...[
                         const SizedBox(width: 8),
@@ -489,7 +502,7 @@ class SubChatChips extends StatelessWidget {
                           dimension: 12,
                           child: CircularProgressIndicator(strokeWidth: 2, color: active ? v.onPrimaryTonal : v.link),
                         ),
-                      ] else ...[
+                      ] else if (s.messages.isNotEmpty) ...[
                         const SizedBox(width: 6),
                         Text('${s.messages.where((m) => m.role == 'user').length}',
                             style: vText(12, 16, color: active ? v.onPrimaryTonal : v.textMuted)),

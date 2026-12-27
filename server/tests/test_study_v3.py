@@ -73,6 +73,28 @@ async def test_records_reject_private_and_invalid_data(monkeypatch):
     assert await study.save_record(row) == {"id": "companion"}
 
 
+async def test_subchat_must_match_a_saved_answer_in_the_same_thread(monkeypatch):
+    monkeypatch.setattr(study, "get_or_404", AsyncMock())
+    execute = AsyncMock(return_value=1)
+    parent = AsyncMock(return_value={"id": "answer"})
+    monkeypatch.setattr(db, "fetch_one", parent)
+    monkeypatch.setattr(db, "execute", execute)
+    record = study.Record(id="side", kind="subchat", notebook_id="nb", parent_id="thread",
+                          payload={"id": "side", "thread_id": "thread", "answer_id": "answer"})
+    for fields in [{"id": "other"}, {"thread_id": None}, {"thread_id": "wrong"}, {"answer_id": []}]:
+        with pytest.raises(HTTPException) as exc:
+            await study.save_record(record.model_copy(update={"payload": {**record.payload, **fields}}))
+        assert exc.value.status_code == 422
+    parent.assert_not_awaited()
+    assert await study.save_record(record) == {"id": "side"}
+    assert parent.call_args.args[1] == {"t": "thread", "nb": "nb", "a": "answer"}
+    parent.return_value = None
+    with pytest.raises(HTTPException) as exc:
+        await study.save_record(record)
+    assert exc.value.status_code == 409
+    execute.assert_awaited_once()
+
+
 def test_quiet_window_and_schedule_avoid_collisions():
     now = datetime(2026, 12, 1, 9)
     prefs = {"start": 22, "end": 7, "offset": 480}

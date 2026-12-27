@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart' show HitTestResult, PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph, ScrollCacheExtent, SelectedContent;
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderParagraph, ScrollCacheExtent, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -61,6 +61,7 @@ class _ChatPanelState extends State<ChatPanel> {
   // Keys: user bubbles (to jump to them from the rail) and answers (to find which one a selection is in,
   // and to take a picture of part of one).
   final Map<String, GlobalKey> _userKeys = {}, _answerKeys = {};
+  final _listKey = GlobalKey();
   String _selected = ''; // current text selection in the chat
   Object? _selectedIn; // the region holding it: an answer's id, or 'chat' for the rest
   Offset? _askAt; // where the "Ask about this" chip sits (desktop, after selecting with the mouse)
@@ -74,6 +75,8 @@ class _ChatPanelState extends State<ChatPanel> {
   Offset? _holdAt;
   String? _snipping; // answer being boxed for "ask about part of this"
   bool _subFull = false; // desktop: the open sub chat fills the chat column instead of sitting beside it
+  double? _chatWidth;
+  VoidCallback? _restoreLine;
 
   NotebookStore get store => widget.store;
 
@@ -93,6 +96,8 @@ class _ChatPanelState extends State<ChatPanel> {
     }
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
+      // The user has moved on to another passage. Don't pull them back on close.
+      if (_scroll.position.isScrollingNotifier.value) _restoreLine = null;
       final fromEnd = _scroll.position.maxScrollExtent - _scroll.offset;
       _stickToBottom = fromEnd < 120;
       final jump = fromEnd > 400;
@@ -124,12 +129,14 @@ class _ChatPanelState extends State<ChatPanel> {
     _dropTimer?.cancel();
     _hold?.cancel();
     store.removeListener(_autoScroll);
+    _input.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   void _autoScroll() {
+    if (store.activeSubChat == null) _subFull = false;
     final len = store.messages.fold<int>(0, (a, m) => a + m.content.length + m.thinking.length);
     final count = store.messages.length;
     if (len == _lastLen && count == _lastCount) return;
@@ -276,7 +283,7 @@ class _ChatPanelState extends State<ChatPanel> {
             onPressed: () {
               state.hideToolbar();
               final m = answer ?? _answerAt(at);
-              if (m != null) _askAbout(m, quote);
+              if (m != null) _askAbout(m, quote, at: at);
             },
           ),
         if (canAsk) ...[
@@ -284,7 +291,7 @@ class _ChatPanelState extends State<ChatPanel> {
             label: 'Ask about this answer',
             onPressed: () {
               state.hideToolbar();
-              _askAbout(answer, '');
+              _askAbout(answer, '', at: at);
             },
           ),
           ContextMenuButtonItem(
@@ -322,7 +329,7 @@ class _ChatPanelState extends State<ChatPanel> {
     if (isPhone(context)) return; // phones show the menu again, with "Ask about this" in it
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _selected.trim().isEmpty || _snipping != null) return;
-      final box = context.findRenderObject() as RenderBox?;
+      final box = _listKey.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.attached) return;
       _showChip(box.globalToLocal(global));
     });
@@ -341,18 +348,44 @@ class _ChatPanelState extends State<ChatPanel> {
   /// Asks about [quote] in answer [m], or about the whole answer when [quote] is empty (2.1.0): it opens a sub
   /// chat, a chat of its own that knows this conversation. Phones open it as a new chat page; desktop opens it
   /// beside the chat.
-  void _askAbout(ChatMessage m, String quote, {ChatAttachment? image, Uint8List? preview}) {
+  void _askAbout(ChatMessage m, String quote, {Offset? at, ChatAttachment? image, Uint8List? preview}) {
     _hideChip();
     if (m.streaming) return;
-    _openSub(store.startSubChat(m, quote: quote, image: image, preview: preview));
+    _openSub(store.startSubChat(m, quote: quote, image: image, preview: preview), at: at);
   }
 
-  void _openSub(SubChat sub) {
+  void _openSub(SubChat sub, {Offset? at}) {
     if (isPhone(context)) {
       openSubChatPage(context, store, sub);
     } else {
-      store.openSubChat(sub);
+      _rememberLine(sub.answerId, at);
+      if (store.activeSubChat != sub) store.openSubChat(sub);
     }
+  }
+
+  // Rewrapping a long answer can move the selection many screens even though the
+  // ListView kept the same pixel offset. Track the character under the pointer.
+  // For an image or the actions under an answer, use a point on the answer itself.
+  void _rememberLine(String id, Offset? at) {
+    _restoreLine = null;
+    final box = _answerKeys[id]?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !_scroll.hasClients || box.size.height == 0) return;
+    final local = at == null ? box.size.bottomCenter(Offset.zero) : box.globalToLocal(at);
+    final fraction = (local.dy / box.size.height).clamp(0.0, 1.0);
+    final hit = BoxHitTestResult();
+    box.hitTest(hit, position: local);
+    final text = hit.path.map((e) => e.target).whereType<RenderParagraph>().firstOrNull;
+    final caret = at == null ? null : text?.getPositionForOffset(text.globalToLocal(at));
+    double lineY() => text != null && caret != null && text.attached
+        ? text.localToGlobal(text.getOffsetForCaret(caret, Rect.zero)).dy
+        : box.localToGlobal(Offset(0, fraction * box.size.height)).dy;
+    final y = lineY(), width = _chatWidth, offset = _scroll.offset;
+    _restoreLine = () {
+      if (!mounted || !_scroll.hasClients || (!box.attached && _chatWidth != width)) return;
+      final pos = _scroll.position;
+      final target = _chatWidth == width ? offset : pos.pixels + lineY() - y;
+      if ((target - pos.pixels).abs() > .5) pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    };
   }
 
   void _startSnip(ChatMessage m) => setState(() {
@@ -541,42 +574,43 @@ class _ChatPanelState extends State<ChatPanel> {
             ],
           ),
         );
-        // Desktop (2.1.0): the open "Ask about" sub chat sits beside the chat, or fills the column when it's narrow
-        // or you expand it. The chat keeps its place in the tree, so it keeps its scroll position.
+        // Keep both panes mounted in the same slots across resize and expand.
         final sub = phone ? null : store.activeSubChat;
         return LayoutBuilder(builder: (context, c) {
           final roomBeside = c.maxWidth >= 720;
           final beside = sub != null && roomBeside && !_subFull;
           final full = sub != null && !beside;
-          Widget pane(bool expanded) => SubChatView(
-                key: ValueKey('sub-${sub!.id}'),
-                store: store,
-                sub: sub,
-                expanded: expanded,
-                onClose: store.closeSubChat,
-                onToggleExpand: roomBeside ? () => setState(() => _subFull = !_subFull) : null,
-                onCitation: _openCitation,
-              );
+          final width = beside ? (c.maxWidth * .42).clamp(340.0, 520.0) : c.maxWidth;
           return Stack(children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(child: main),
-              if (beside) ...[
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: (c.maxWidth * .42).clamp(340.0, 520.0),
-                  child: Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: v.bg,
-                      borderRadius: BorderRadius.circular(widget.compact ? 20 : 28),
-                      border: Border.all(color: v.outline),
-                    ),
-                    child: pane(false),
+            Positioned.fill(
+              right: beside ? width + 12 : 0,
+              child: ExcludeFocus(excluding: full, child: ExcludeSemantics(excluding: full, child: main)),
+            ),
+            if (sub != null)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: width,
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  padding: EdgeInsets.zero,
+                  decoration: BoxDecoration(
+                    color: v.bg,
+                    borderRadius: beside ? BorderRadius.circular(widget.compact ? 20 : 28) : null,
+                    border: beside ? Border.all(color: v.outline) : null,
+                  ),
+                  child: SubChatView(
+                    key: ObjectKey(sub),
+                    store: store,
+                    sub: sub,
+                    expanded: full,
+                    onClose: store.closeSubChat,
+                    onToggleExpand: roomBeside ? () => setState(() => _subFull = !_subFull) : null,
+                    onCitation: _openCitation,
                   ),
                 ),
-              ],
-            ]),
-            if (full) Positioned.fill(child: ColoredBox(color: v.bg, child: pane(true))),
+              ),
           ]);
         });
       },
@@ -639,18 +673,27 @@ class _ChatPanelState extends State<ChatPanel> {
     final phone = isPhone(context);
     return LayoutBuilder(
       builder: (context, c) {
+        final restore = _restoreLine;
+        if (_chatWidth != c.maxWidth && restore != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => restore());
+        }
+        _chatWidth = c.maxWidth;
+        if (store.activeSubChat == null) _restoreLine = null;
         final pad = widget.compact ? 16.0 : ((c.maxWidth - 760) / 2).clamp(32.0, double.infinity);
         return Stack(children: [
           Positioned.fill(
             child: Listener(
+              key: _listKey,
               // A new press in the chat retires the chip (the chip itself sits outside this, so pressing it doesn't).
               onPointerDown: (e) {
                 if (e.buttons == kPrimaryButton) _hideChip();
               },
               // Desktop: after selecting text with the mouse, offer "Ask about this" next to it (like ChatGPT).
+              // Wait for the selection recognizer to finish this pointer event. A mouse-up by
+              // itself doesn't request a frame, so a post-frame callback could wait indefinitely.
               onPointerUp: phone
                   ? null
-                  : (e) => WidgetsBinding.instance.addPostFrameCallback((_) {
+                  : (e) => scheduleMicrotask(() {
                         if (mounted && _selected.trim().isNotEmpty && _snipping == null) _showChip(e.localPosition);
                       }),
               child: SelectionArea(
@@ -701,9 +744,10 @@ class _ChatPanelState extends State<ChatPanel> {
               top: (_askAt!.dy + 14).clamp(0.0, (c.maxHeight - 44).clamp(0.0, double.infinity)),
               child: AskChip(onPressed: () {
                 final box = context.findRenderObject() as RenderBox?;
-                final m = _byId(_chipIn) ?? _answerAt(box?.localToGlobal(_askAt!) ?? _askAt!);
+                final at = box?.localToGlobal(_askAt!) ?? _askAt!;
+                final m = _byId(_chipIn) ?? _answerAt(at);
                 if (m != null && _chipQuote.isNotEmpty) {
-                  _askAbout(m, _chipQuote);
+                  _askAbout(m, _chipQuote, at: at);
                 } else {
                   _hideChip();
                 }

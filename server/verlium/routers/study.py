@@ -87,18 +87,27 @@ async def save_record(body: Record):
             Attempt.model_validate(body.payload)
         except ValidationError:
             raise HTTPException(422, "Invalid review attempt")
+    if body.kind in ("bookmark", "subchat"):
+        answer_id = body.payload.get("answer_id")
+        if not body.notebook_id or not body.parent_id or not isinstance(answer_id, str) or not answer_id:
+            raise HTTPException(422, "Choose a saved answer")
+        if body.kind == "subchat" and (body.payload.get("id") != body.id or
+                                      body.payload.get("thread_id") != body.parent_id):
+            raise HTTPException(422, "The discussion must belong to its saved thread")
     if body.notebook_id:
         await get_or_404(body.notebook_id)
     if body.kind in ("bookmark", "subchat"):
-        if not body.parent_id or not await db.fetch_one(
-                "SELECT id FROM chat_messages WHERE thread_id=:t AND notebook_id=:nb AND id=:a AND deleted=0",
-                {"t": body.parent_id, "nb": body.notebook_id, "a": body.payload.get("answer_id")}):
-            raise HTTPException(404, "The parent message was removed")
+        if not await db.fetch_one(
+                "SELECT id FROM chat_messages WHERE thread_id=:t AND notebook_id=:nb AND id=:a "
+                "AND role='assistant' AND deleted=0",
+                {"t": body.parent_id, "nb": body.notebook_id, "a": answer_id}):
+            raise HTTPException(409, "The parent answer was removed")
     # Replaying offline attempts is idempotent. Deleted rows remain tombstones.
     changed = await db.execute("""
         MERGE INTO study_records r USING (SELECT :id id FROM dual) x ON (r.id=x.id)
         WHEN MATCHED THEN UPDATE SET r.payload=:payload,r.updated_at=SYSTIMESTAMP
           WHERE r.deleted=0 AND r.kind=:kind AND NVL(r.notebook_id,'-')=NVL(:notebook_id,'-')
+            AND NVL(r.parent_id,'-')=NVL(:parent_id,'-')
         WHEN NOT MATCHED THEN INSERT (id,kind,notebook_id,parent_id,payload)
           VALUES (:id,:kind,:notebook_id,:parent_id,:payload)
     """, body.model_dump())

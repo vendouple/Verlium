@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -47,6 +48,7 @@ class NotebookStore extends ChangeNotifier {
   /// The models sources are embedded and read (OCR) with now; sources done with others can be redone.
   String? embeddingsModel, visionModel;
   bool loading = true;
+  bool _disposed = false;
   Timer? _poll;
 
   // ---- chat state
@@ -60,7 +62,7 @@ class NotebookStore extends ChangeNotifier {
   StreamSubscription<ChatEvent>? _tail;
 
   /// "Ask about" sub chats (2.1.0): small chats of their own about one answer, that know the chat they came
-  /// from. Saved on this device per notebook; newest last.
+  /// from. Only conversations with replies in a saved thread are cached and synced.
   final List<SubChat> subChats = [];
 
   /// The sub chat open now: beside the chat on desktop, as its own page on phones.
@@ -121,6 +123,7 @@ class NotebookStore extends ChangeNotifier {
         Api.I.get('/notebooks/$id/notes'),
         Api.I.get('/notebooks/$id/studio'),
       ]);
+      if (_disposed) return;
       notebook = Notebook.fromJson(r[0]);
       sources = [for (final s in r[1]) Source.fromJson(s)];
       threads = [for (final t in r[2]) ChatThread.fromJson(t)];
@@ -128,7 +131,9 @@ class NotebookStore extends ChangeNotifier {
       outputs = [for (final o in r[4]) StudioOutput.fromJson(o)];
       error = null;
       if (threads.isNotEmpty) await openThread(threads.first.id, notify: false);
+      if (_disposed) return;
       await _loadSubChats();
+      if (_disposed) return;
       _loadIndexModels();
       _schedulePoll();
       if (notebook!.summary != null && suggestions.isEmpty) _loadSuggestions();
@@ -136,7 +141,7 @@ class NotebookStore extends ChangeNotifier {
       error = e.toString();
     }
     loading = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _loadIndexModels() async {
@@ -144,7 +149,7 @@ class NotebookStore extends ChangeNotifier {
       final r = Map<String, dynamic>.from(await Api.I.get('/settings/index-models'));
       embeddingsModel = r['embeddings'] as String?;
       visionModel = r['vision'] as String?;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     } catch (_) {} // an older server: no embedding info
   }
 
@@ -478,7 +483,12 @@ class NotebookStore extends ChangeNotifier {
         {'role': m.role, 'content': _clip(m.content, m.id == answer.id ? 16000 : 4000)},
     ];
     final parent = incognito ? 'Incognito chat' : (threads.where((t) => t.id == threadId).firstOrNull?.title ?? 'Chat');
-    var sub = subChats.where((x) => x.answerId == answer.id && x.messages.isEmpty).firstOrNull;
+    final focus = _clip(quote, 16000);
+    // An unfinished question belongs to its specific passage. Selecting a different part
+    // of the same answer must never silently retarget it.
+    var sub = subChats.where((x) =>
+        x.answerId == answer.id && x.messages.isEmpty &&
+        (!x.hasDraft || (x.quote == focus && x.image?.id == image?.id))).firstOrNull;
     if (sub == null) {
       sub = SubChat(this,
           id: _uuid.v4(),
@@ -489,7 +499,7 @@ class NotebookStore extends ChangeNotifier {
           context: ctx);
       subChats.add(sub);
     }
-    sub.setFocus(quote, image, preview);
+    sub.setFocus(focus, image, preview);
     activeSubChat = sub;
     notifyListeners();
     return sub;
@@ -503,104 +513,145 @@ class NotebookStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Closes the open sub chat (it stays under its answer, unless nothing was asked in it).
+  /// Keep unfinished questions for this notebook session, but drop untouched panes.
   void closeSubChat() {
     final sub = activeSubChat;
     activeSubChat = null;
-    if (sub != null && sub.messages.isEmpty && !sub.responding) {
+    if (sub != null && sub.messages.isEmpty && !sub.hasDraft && !sub.responding) {
       subChats.remove(sub);
       sub.dispose();
     }
     notifyListeners();
   }
 
-  void deleteSubChat(SubChat sub) {
-    sub.stop();
+  Future<void> deleteSubChat(SubChat sub) async {
     subChats.remove(sub);
-    if(sub.threadId!=null) unawaited(_removeRemote(sub.id));
     if (activeSubChat == sub) activeSubChat = null;
     notifyListeners();
-    saveSubChats();
     sub.dispose();
+    if (sub.threadId == null || sub.messages.isEmpty) return;
+    await Future.wait([saveSubChats(), _removeRemote(sub.id, after: sub._syncDone)]);
   }
 
   void _discard(bool Function(SubChat) test) {
-    for(final sub in subChats.where(test).toList()){
+    for (final sub in subChats.where(test).toList()) {
       subChats.remove(sub);
-      if(activeSubChat==sub)activeSubChat=null;
-      sub.stop();
+      if (activeSubChat == sub) activeSubChat = null;
       sub.dispose();
     }
   }
 
-  void _forgetPrivate()=>_discard((s)=>s.threadId==null);
-  String get _subChatsKey => Study.key('subchats_$id');
+  void _forgetPrivate() => _discard((s) => s.threadId == null);
+  final _studyScope = Study.prefix;
+  String get _subChatsKey => '${_studyScope}subchats_$id';
 
-  Future<void> _removeRemote(String sid) async {
-    final prefs=await SharedPreferences.getInstance();
-    final key='$_subChatsKey:deleted:$sid';
-    await prefs.setBool(key,true);
-    try{
+  Future<void> _removeRemote(String sid, {Future<void>? after}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_subChatsKey:deleted:$sid';
+    await prefs.setBool(key, true);
+    // DELETE must run after the last POST, including a first save still in flight.
+    await after;
+    if (_studyScope != Study.prefix) return;
+    try {
       await Api.I.delete('/study/records/$sid');
+      await prefs.remove('$_subChatsKey:synced:$sid');
       await prefs.remove(key);
-    }catch(_){}
+    } catch (_) {
+      // Retain the deletion marker for the next notebook load.
+    }
   }
 
   Future<void> _loadSubChats() async {
-    final prefs=await SharedPreferences.getInstance();
-    final old='subchats_$id';
-    final raw=prefs.getString(_subChatsKey)??prefs.getString(old);
-    final saved=<String,SubChat>{};
-    final deleted=prefs.getKeys().where((k)=>k.startsWith('$_subChatsKey:deleted:')).map((k)=>k.split(':').last).toSet();
-    for(final sid in deleted){unawaited(_removeRemote(sid));}
-    if(raw!=null){
-      try{
-        for(final j in jsonDecode(raw) as List){
-          final sub=SubChat.fromJson(this,Map<String,dynamic>.from(j));
-          if(threads.any((t)=>t.id==sub.threadId)&&!deleted.contains(sub.id))saved[sub.id]=sub;
-        }
-      }catch(_){}
+    final prefs = await SharedPreferences.getInstance();
+    final old = 'subchats_$id';
+    final raw = prefs.getString(_subChatsKey) ?? prefs.getString(old);
+    final saved = <String, SubChat>{};
+    final prefix = '$_subChatsKey:deleted:';
+    final deleted = {for (final k in prefs.getKeys()) if (k.startsWith(prefix)) k.substring(prefix.length)};
+    for (final sid in deleted) {
+      unawaited(_removeRemote(sid));
     }
-    try{
-      final records=await Study.fetch('subchat',id);
-      final remoteIds=records.map((r)=>r['id']).toSet();
-      saved.removeWhere((sid,_)=>prefs.getBool('$_subChatsKey:synced:$sid')==true&&!remoteIds.contains(sid));
-      for(final r in records){
-        final sub=SubChat.fromJson(this,r['payload']);
-        if(deleted.contains(sub.id)||!threads.any((t)=>t.id==sub.threadId))continue;
-        if(!saved.containsKey(sub.id)||saved[sub.id]!.messages.length<=sub.messages.length){
-          saved[sub.id]=sub;
-          await prefs.setBool('$_subChatsKey:synced:${sub.id}',true);
+    SubChat? read(dynamic data) {
+      try {
+        final sub = SubChat.fromJson(this, Map<String, dynamic>.from(data));
+        if (!deleted.contains(sub.id) && threads.any((t) => t.id == sub.threadId)) return sub;
+      } catch (_) {
+        // An unreadable entry shouldn't hide other discussions.
+      }
+      return null;
+    }
+
+    if (raw != null) {
+      try {
+        for (final row in jsonDecode(raw) as List) {
+          final sub = read(row);
+          if (sub != null) saved[sub.id] = sub;
+        }
+      } catch (_) {
+        // Recover from the server if the local cache is malformed.
+      }
+    }
+    if (_disposed || _studyScope != Study.prefix) return;
+    try {
+      final records = await Study.fetch('subchat', id);
+      final remoteIds = records.map((r) => r['id']).toSet();
+      saved.removeWhere((sid, _) => prefs.getBool('$_subChatsKey:synced:$sid') == true && !remoteIds.contains(sid));
+      for (final r in records) {
+        final sub = read(r['payload']);
+        if (sub == null || sub.id != r['id'] || sub.threadId != r['parent_id']) continue;
+        final local = saved[sub.id];
+        if (local == null || local.messages.length <= sub.messages.length) {
+          saved[sub.id] = sub;
+          await prefs.setBool('$_subChatsKey:synced:${sub.id}', true);
         }
       }
-    }catch(_){}
-    subChats.clear();
-    subChats.addAll(saved.values);
+    } catch (_) {
+      // Offline or on a pre-3.0 server, keep the last local copy.
+    }
+    if (_disposed) return;
+    subChats
+      ..clear()
+      ..addAll(saved.values);
     await saveSubChats();
     await prefs.remove(old);
-    for(final s in saved.values){
-      if(prefs.getBool('$_subChatsKey:synced:${s.id}')!=true)unawaited(_sync(s));
+    for (final s in saved.values) {
+      if (prefs.getBool('$_subChatsKey:synced:${s.id}') != true) unawaited(_sync(s));
     }
   }
 
-  Future<void> _sync(SubChat s)async{
-    if(s.threadId==null||!subChats.contains(s))return;
-    final prefs=await SharedPreferences.getInstance();
-    final key='$_subChatsKey:synced:${s.id}';
-    await prefs.setBool(key,false);
-    try{
-      await Study.put('subchat',s.toJson(),id:s.id,parent:s.threadId,course:id);
-      await prefs.setBool(key,true);
-    }on ApiException catch(e){
-      if(e.status==409&&subChats.remove(s)){await saveSubChats();if(hasListeners)notifyListeners();}
-    }catch(_){}
+  Future<void> _sync(SubChat s) {
+    if (s.threadId == null || !subChats.contains(s)) return Future.value();
+    final payload = s.toJson();
+    // Serialize turns for one discussion. Other discussions can sync independently.
+    return s._syncDone = s._syncDone.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      final key = '$_subChatsKey:synced:${s.id}';
+      await prefs.setBool(key, false);
+      if (!subChats.contains(s) || _studyScope != Study.prefix) return;
+      try {
+        await Study.put('subchat', payload, id: s.id, parent: s.threadId, course: id);
+        await prefs.setBool(key, true);
+      } on ApiException catch (e) {
+        if (e.status == 409 && subChats.remove(s)) {
+          if (activeSubChat == s) activeSubChat = null;
+          if (!_disposed) {
+            s.dispose();
+            notifyListeners();
+          }
+          await prefs.remove(key);
+          await saveSubChats();
+        }
+      } catch (_) {
+        // A later load retries the unsynced copy.
+      }
+    });
   }
 
   Future<void> saveSubChats([SubChat? changed]) async {
-    final list=[for(final s in subChats)if(s.threadId!=null&&s.messages.any((m)=>m.role=='assistant'&&!m.streaming))s.toJson()];
-    final prefs=await SharedPreferences.getInstance();
-    await prefs.setString(_subChatsKey,jsonEncode(list));
-    if(changed!=null)await _sync(changed);
+    final list = [for (final s in subChats) if (s._canSave) s.toJson()];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_subChatsKey, jsonEncode(list));
+    if (changed != null && changed._canSave) await _sync(changed);
   }
 
   Future<ChatAttachment> uploadSnip(Uint8List png) async => ChatAttachment.fromJson(
@@ -754,6 +805,7 @@ class NotebookStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _poll?.cancel();
     _answer?.cancel();
     _tail?.cancel();
@@ -780,7 +832,11 @@ String asideQuestion(String question, String quote, bool hasImage) {
   return hasImage ? 'About the part of your answer in the attached picture:\n\n$q' : q;
 }
 
-String _clip(String text, int max) => text.length > max ? '${text.substring(0, max)}…' : text;
+String _clip(String text, int max) {
+  if (text.length <= max) return text;
+  final prefix = text.characters.take(max).toString();
+  return prefix.length == text.length ? text : '$prefix…';
+}
 
 /// An "Ask about" sub chat (2.1.0): a chat of its own about one answer, like a sub-agent of the main chat. It's
 /// sent as an incognito chat whose history is the main chat up to that answer plus what was said in it, so the
@@ -803,6 +859,12 @@ class SubChat extends ChangeNotifier {
 
   // What the next question is about: a quote, or a picture of an area (with its local preview).
   String quote = '';
+  // Unlike sent messages, this is deliberately absent from toJson and the sync queue.
+  String draft = '';
+  bool get hasDraft => draft.trim().isNotEmpty;
+  Future<void> _syncDone = Future.value();
+  bool get _canSave => threadId != null &&
+      messages.any((m) => m.role == 'assistant' && !m.streaming && m.content.isNotEmpty);
   ChatAttachment? image;
   Uint8List? preview;
   final List<ChatMessage> messages = [];
@@ -812,13 +874,13 @@ class SubChat extends ChangeNotifier {
   /// The first question, as the sub chat's name.
   String get title {
     final q = messages.where((m) => m.role == 'user').firstOrNull;
-    if (q == null) return 'Ask about this';
-    final t = q.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return t.length > 60 ? '${t.substring(0, 60)}…' : t;
+    if (q == null && !hasDraft) return 'Ask about this';
+    final t = (q?.content ?? 'Draft · $draft').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return _clip(t, 60);
   }
 
   void setFocus(String q, ChatAttachment? img, [Uint8List? png]) {
-    quote = q.length > 2000 ? '${q.substring(0, 2000)}…' : q;
+    quote = q;
     image = img;
     preview = png;
     notifyListeners();
@@ -831,7 +893,12 @@ class SubChat extends ChangeNotifier {
   List<Map<String, String>> _history() {
     final own = [
       for (final m in messages.where((m) => !m.streaming && m.error == null && m.content.isNotEmpty))
-        {'role': m.role, 'content': m.content},
+        {
+          'role': m.role,
+          'content': m.role == 'user' && m.summary != null
+              ? asideQuestion(m.content, m.summary!, false)
+              : m.content,
+        },
     ];
     final mine = own.skip(own.length > 80 ? own.length - 80 : 0).toList();
     final room = 96 - mine.length;
@@ -854,6 +921,7 @@ class SubChat extends ChangeNotifier {
     )..summary = quote.isNotEmpty ? quote : null;
     final reply = ChatMessage(id: _uuid.v4(), role: 'assistant', content: '', streaming: true);
     messages.addAll([user, reply]);
+    draft = '';
     quote = '';
     image = null;
     preview = null;
@@ -897,7 +965,7 @@ class SubChat extends ChangeNotifier {
     reply.streaming = false;
     _sub = null;
     notifyListeners();
-    if(threadId!=null)store.saveSubChats(this);
+    if (threadId != null) unawaited(store.saveSubChats(this));
   }
 
   void stop() {
