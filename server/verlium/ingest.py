@@ -225,6 +225,8 @@ async def ingest_source(source_id: str) -> None:
         log.exception("notebook summary failed")
         report(f"Notebook summary skipped: {e}", "warn")
     await db.execute("UPDATE sources SET status='ready' WHERE id=:id", {"id": source_id})
+    if src["kind"] == "url":
+        await db.execute("DELETE FROM study_records WHERE kind='update' AND parent_id=:id", {"id": source_id})
 
 
 async def reembed_source(source_id: str) -> dict:

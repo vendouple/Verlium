@@ -73,10 +73,8 @@ async def update_notebook(nid: str, body: NotebookPatch):
 @router.delete("/{nid}")
 async def delete_notebook(nid: str):
     await get_or_404(nid)
-    for table in ("sources", "notes", "chat_messages"):
-        await db.execute(f"UPDATE {table} SET deleted = 1 WHERE notebook_id = :id", {"id": nid})
-    await db.execute("DELETE FROM chunks WHERE notebook_id = :id", {"id": nid})
-    await db.execute("UPDATE notebooks SET deleted = 1 WHERE id = :id", {"id": nid})
+    # Keep child deletion flags intact so restoring never resurrects earlier deletions.
+    await db.execute("UPDATE notebooks SET deleted=1, trashed_at=SYSTIMESTAMP WHERE id=:id", {"id": nid})
     return {"ok": True}
 
 

@@ -94,6 +94,9 @@ class Api {
     if (r.statusCode == 426) unawaited(Compat.I.check()); // the server changed what it serves: show why
     if (r.statusCode >= 400) {
       final detail = body is Map ? body['detail'] : null;
+      if (r.statusCode == 404 && detail == 'Not Found' && (r.request?.url.path.startsWith('/api/study/') ?? false)) {
+        throw ApiException(404, 'Update your Verlium server to 3.0.0 to use Study.');
+      }
       final msg = detail is Map ? detail['message'] : detail;
       throw ApiException(r.statusCode, msg?.toString() ?? 'Request failed (${r.statusCode})');
     }
@@ -103,6 +106,14 @@ class Api {
   Future<dynamic> get(String path, [Map<String, String>? q]) async {
     _guard('GET', path);
     return _decode(await _http.get(_u(path, q), headers: _headers));
+  }
+
+  Future<(Uint8List,int)> pdf(String source,{int? page}) async{
+    final path='/study/pdf/$source';
+    _guard('GET',path);
+    final r=await _http.get(_u(path,{'page':?page?.toString()}),headers:_headers);
+    if(r.statusCode>=400)_decode(r);
+    return (r.bodyBytes,int.tryParse(r.headers['x-page-count']??'')??1);
   }
 
   Future<dynamic> post(String path, [Object? body]) async {
@@ -163,6 +174,7 @@ class Api {
     String notebookId,
     String question, {
     String? messageId,
+    String? model,
     String? threadId,
     bool incognito = false,
     List<Map<String, String>> history = const [],
@@ -178,6 +190,7 @@ class Api {
       ..headers['Accept'] = 'text/event-stream'
       ..body = jsonEncode({
         'question': question,
+        'model': ?model,
         'id': ?messageId,
         'thread_id': ?threadId,
         'incognito': incognito,
@@ -188,6 +201,20 @@ class Api {
         if (aside) 'aside': true,
         'now': ?now,
       });
+    yield* _events(req);
+  }
+
+  Stream<ChatEvent> tutor(Map<String, dynamic> body, Future<void> abort) {
+    const path = '/study/tutor';
+    _guard('POST', path);
+    final req = http.AbortableRequest('POST', _u(path), abortTrigger: abort)
+      ..headers.addAll(_headers)
+      ..headers['Accept'] = 'text/event-stream'
+      ..body = jsonEncode({...body, 'stream': true});
+    return _events(req);
+  }
+
+  Stream<ChatEvent> _events(http.BaseRequest req) async* {
     final resp = await _http.send(req);
     if (resp.statusCode >= 400) {
       _decode(await http.Response.fromStream(resp));

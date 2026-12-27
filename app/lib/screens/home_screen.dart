@@ -14,6 +14,12 @@ import '../widgets/settings_menu.dart';
 import '../widgets/update_banner.dart';
 import 'notebook_screen.dart';
 import 'planner_screen.dart';
+import 'study_screen.dart';
+import 'companion_screen.dart';
+import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/planner_dialogs.dart';
+import 'package:flutter/services.dart';
 
 final dateFmt = DateFormat('MMM d, y');
 
@@ -35,13 +41,70 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _load();
+    _planner.addListener(_plannerChanged);
     _planner.load();
+    _native();
+  }
+
+  final _shown=<String>{};
+  void _plannerChanged(){
+    if(!mounted||_planner.loading)return;
+    if(Platform.isAndroid){
+      final count=_planner.items.where((i)=>i.isDeadline&&!i.done).length;
+      companionChannel.invokeMethod('widget','$count open tasks').catchError((_){});
+    }
+    if(Platform.isWindows){
+      for(final item in _planner.reminders){
+        if(_shown.add('${item.id}:${item.remindAt}')){
+          companionChannel.invokeMethod('notify',item.title).catchError((_){});
+        }
+      }
+    }
+  }
+
+  Future<void> _native()async{
+    companionChannel.setMethodCallHandler((call)async{
+      if(!mounted||call.method!='capture')return;
+      final data=call.arguments as Map?;
+      if(data?['error']!=null){toast(context,data!['error']);return;}
+      await showCaptureDialog(context,_planner,initial:data?['text']??'',filename:data?['filename'],bytes:data?['bytes']);
+    });
+    try{
+      if(Platform.isWindows){
+        final prefs=await SharedPreferences.getInstance();
+        if(mounted)await companionChannel.invokeMethod('tray',prefs.getBool('tray')??false);
+      }else if(Platform.isAndroid){
+        await companionChannel.invokeMethod('ready');
+        final prefs=await SharedPreferences.getInstance();
+        if(prefs.getBool('shortcut')==true){
+          await companionChannel.invokeMethod('captureShortcut',{'enabled':true,'ask':false});
+        }
+      }
+    }on MissingPluginException catch(_){}
   }
 
   @override
   void dispose() {
+    companionChannel.setMethodCallHandler(null);
+    _planner.removeListener(_plannerChanged);
     _planner.dispose();
     super.dispose();
+  }
+
+  Future<void> _commands()async{
+    final options=<String,VoidCallback>{
+      'Planner · Ctrl+P':_openPlanner,'New notebook':_create,
+      'Quick capture':()=>showCaptureDialog(context,_planner),
+      for(final (i,name) in ['Study assistant','Review','Practice & exams','Library'].indexed)
+        name:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>StudyScreen(_planner,i))),
+      for(final n in _notebooks??<Notebook>[])'Open ${n.title}':()=>_open(n),
+    };
+    var search='';
+    final command=await showDialog<String>(context:context,builder:(c)=>StatefulBuilder(builder:(c,update)=>AlertDialog(
+      title:TextField(autofocus:true,onChanged:(v)=>update(()=>search=v.toLowerCase()),decoration:const InputDecoration(hintText:'Find a command or notebook')),
+      content:SizedBox(width:540,child:ListView(shrinkWrap:true,children:[for(final key in options.keys)
+        if(key.toLowerCase().contains(search))ListTile(title:Text(key),onTap:()=>Navigator.pop(c,key))])))));
+    if(mounted)options[command]?.call();
   }
 
   Future<void> _openPlanner() async {
@@ -52,12 +115,13 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _load() async {
     try {
       final list = await Api.I.get('/notebooks') as List;
+      if(!mounted)return;
       setState(() {
         _notebooks = [for (final n in list) Notebook.fromJson(n)];
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      if(mounted)setState(() => _error = e.toString());
     }
   }
 
@@ -70,6 +134,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _open(Notebook nb, {bool addSources = false}) async {
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => NotebookScreen(notebookId: nb.id, openAddSources: addSources)));
+    if(!mounted)return;
+    _planner.load();
     _load();
   }
 
@@ -92,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _delete(Notebook nb) async {
     final ok = await confirm(context,
-        title: 'Delete notebook?', body: 'You will no longer have access to "${nb.title}".', action: 'Delete');
+        title: 'Delete notebook?', body: 'Move "${nb.title}" to Trash? You can restore it in Library on server 3.0 or newer.', action: 'Delete');
     if (!ok) return;
     await Api.I.delete('/notebooks/${nb.id}');
     _load();
@@ -107,7 +173,10 @@ class _HomeScreenState extends State<HomeScreen> {
         .where((n) => _query.isEmpty || n.title.toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
-    return Scaffold(
+    return CallbackShortcuts(bindings:{
+      const SingleActivator(LogicalKeyboardKey.keyK,control:true):_commands,
+      const SingleActivator(LogicalKeyboardKey.keyP,control:true):_openPlanner,
+    },child:Focus(autofocus:true,child:Scaffold(
       body: SafeArea(
         child: Column(children: [
           SizedBox(
@@ -157,6 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onSelectionChanged: (s) => setState(() => _grid = s.first),
                   ),
                 if (w < 700) const ActivityButton(),
+                if(w>=950)IconButton(onPressed:_commands,tooltip:'Commands (Ctrl+K)',icon:const Icon(Icons.keyboard_command_key)),
                 const SettingsButton(),
               ]),
             ),
@@ -168,6 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: EdgeInsets.symmetric(horizontal: w >= 600 ? 48 : 16, vertical: 16),
                 children: [
                   const UpdateBanners(),
+                  StudyStrip(_planner),
                   RemindersCard(store: _planner),
                   ListenableBuilder(
                     listenable: _planner,
@@ -245,7 +316,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ]),
       ),
-    );
+    )));
   }
 }
 

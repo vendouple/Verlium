@@ -94,7 +94,26 @@ TASKS_TOOL = {
     },
 }
 
-NAMES = {"suggest_studio", "suggest_tasks"}
+SAVE_TOOL = {"type": "function", "function": {
+    "name": "suggest_save",
+    "description": "Only when explicitly asked to save a note or add source material, propose the complete text "
+                   "or a URL provided by the user. The student reviews and approves it before saving.",
+    "parameters": {"type": "object", "properties": {
+        "type": {"type": "string", "enum": ["note", "text", "link"]},
+        "title": {"type": "string"}, "content": {"type": "string"}},
+        "required": ["type", "title", "content"]}}}
+
+NAMES = {"suggest_studio", "suggest_tasks", "suggest_save"}
+
+
+def save_action(args: dict) -> dict | None:
+    kind, content = args.get("type"), args.get("content")
+    if kind not in ("note", "text", "link") or not isinstance(content, str) or not content.strip():
+        return None
+    if kind == "link" and not content.strip().startswith(("https://", "http://")):
+        return None
+    return {"id": str(uuid.uuid4()), "kind": "save", "type": kind, "status": "proposed",
+            "title": _text(args.get("title"), 150) or "From chat", "focus": content.strip()[:50000]}
 
 
 # ---- settings -----------------------------------------------------------------------------------------------
@@ -219,6 +238,8 @@ def tasks_action(args: dict, now: str | None, courses: dict[str, str], notebook_
 def tool_result(action: dict | None, name: str) -> str:
     if action is None:
         return f"{name} isn't available for that request; answer without it."
+    if action["kind"] == "save":
+        return "Offered for review. It will be saved only if the student confirms."
     if action["kind"] == "studio":
         return ("Shown to the user as a card with Create / Not now; it is made only if they tap Create. Mention it "
                 "in one sentence at most and don't say it has been made.")

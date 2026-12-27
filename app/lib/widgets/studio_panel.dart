@@ -29,7 +29,7 @@ class StudioPanel extends StatelessWidget {
         ]),
       );
     }
-    if (store.openNote != null) return PanelCard(child: _NoteEditor(store: store, note: store.openNote!));
+    if (store.openNote != null) return PanelCard(child: _NoteEditor(key: ValueKey(store.openNote!.id),store: store, note: store.openNote!));
     if (store.openOutput != null) {
       return PanelCard(child: StudioViewer(key: ValueKey(store.openOutput!.id), store: store, output: store.openOutput!));
     }
@@ -268,7 +268,7 @@ class _NoteItem extends StatelessWidget {
 class _NoteEditor extends StatefulWidget {
   final NotebookStore store;
   final Note note;
-  const _NoteEditor({required this.store, required this.note});
+  const _NoteEditor({super.key,required this.store, required this.note});
 
   @override
   State<_NoteEditor> createState() => _NoteEditorState();
@@ -277,6 +277,28 @@ class _NoteEditor extends StatefulWidget {
 class _NoteEditorState extends State<_NoteEditor> {
   late final _title = TextEditingController(text: widget.note.title);
   late final _body = TextEditingController(text: widget.note.content);
+  @override
+  void dispose(){_body.dispose();_title.dispose();super.dispose();}
+
+  Future<void> _links()async{
+    final others=widget.store.notes.where((n)=>n.id!=widget.note.id).toList();
+    final selected=await showDialog<Note>(context:context,builder:(c)=>SimpleDialog(title:const Text('Linked notes'),children:[
+      if(others.isEmpty)const ListTile(title:Text('Create another note to link it here.')),
+      for(final n in others)ListTile(
+        title:Text(n.title),
+        subtitle:Text([if(_body.text.contains('verlium:note/${n.id}'))'Linked here',
+          if(n.content.contains('verlium:note/${widget.note.id}'))'Links back here'].join(' · ')),
+        onTap:()=>Navigator.pop(c,n),
+        trailing:IconButton(tooltip:'Insert link',icon:const Icon(Icons.add_link),onPressed:(){
+          final end=_body.selection.isValid?_body.selection.end:_body.text.length;
+          final link='[${n.title}](verlium:note/${n.id})';
+          _body.value=TextEditingValue(text:_body.text.replaceRange(end,end,link),selection:TextSelection.collapsed(offset:end+link.length));
+          _dirty=true;
+          Navigator.pop(c);
+        })),
+    ]));
+    if(selected!=null&&mounted){await _save();if(mounted&&!_dirty)widget.store.showNote(selected);}
+  }
   bool _dirty = false;
 
   Future<void> _save() async {
@@ -304,6 +326,7 @@ class _NoteEditorState extends State<_NoteEditor> {
             child: Text('Studio  ›  Note', style: vText(14, 20, color: v.textMuted)),
           ),
           const Spacer(),
+          IconButton(tooltip:'Linked notes and backlinks',onPressed:_links,icon:const Icon(Icons.link)),
           IconButton(
             tooltip: 'Delete',
             onPressed: () => widget.store.deleteNote(widget.note),

@@ -605,6 +605,11 @@ class _RemindersCardState extends State<RemindersCard> {
                             },
                             child: const Text('Done'),
                           ),
+                          IconButton(tooltip:'Snooze 15 minutes',icon:const Icon(Icons.snooze_outlined),onPressed:()async{
+                              final draft=PlannerItem.fromJson(r.toJson())..remindAt=DateTime.now().add(const Duration(minutes:15));
+                              await widget.store.save(draft);
+                              await widget.store.loadReminders();
+                            }),
                           FilledButton.tonal(
                             onPressed: () => widget.store.dismissReminder(r),
                             child: const Text('Got it'),

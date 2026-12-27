@@ -309,7 +309,7 @@ async def sync(feed_id: str):
 
 @router.delete("/feeds/{feed_id}")
 async def delete_feed(feed_id: str, keep_items: bool = False):
-    await db.execute("UPDATE calendar_feeds SET deleted = 1 WHERE id = :id", {"id": feed_id})
+    await db.execute("UPDATE calendar_feeds SET deleted = 1, auth_enc=NULL WHERE id = :id", {"id": feed_id})
     if not keep_items:
         await db.execute("UPDATE planner_items SET deleted = 1 WHERE feed_id = :id", {"id": feed_id})
     return {"ok": True}

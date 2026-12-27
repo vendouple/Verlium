@@ -185,7 +185,7 @@ async def _courses() -> dict[str, str]:
     return {r["id"]: r["title"] for r in rows}
 
 
-async def _read_image(cfg: RoleConfig, jpeg: bytes) -> str:
+async def _read_image(cfg: RoleConfig, jpeg: bytes, *, worksheet: bool = False) -> str:
     """Transcribe an image's text with a model that can see it (the chat model, else the Vision model)."""
     from .attachments import sees_images
 
@@ -197,9 +197,12 @@ async def _read_image(cfg: RoleConfig, jpeg: bytes) -> str:
         seer = vision
     uri = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
     r = await seer.client().chat(seer.model_id, [{"role": "user", "content": [
-        {"type": "text", "text": "Transcribe every piece of text in this image verbatim, keeping its layout as far as "
+        {"type": "text", "text": ("Transcribe a problem sheet. Preserve question labels, mathematical expressions in LaTeX, "
+                                 "subparts and instructions. Describe diagrams including axes and readable values. "
+                                 "Flag uncertain readings. Do not solve." if worksheet else
+                                 "Transcribe every piece of text in this image verbatim, keeping its layout as far as "
                                  "plain text allows (tables as rows). Include all dates, times, course names and "
-                                 "deadlines. Output only the transcription."},
+                                 "deadlines. Output only the transcription.")},
         {"type": "image_url", "image_url": {"url": uri}}]}], max_tokens=seer.params.get("max_tokens") or 4000)
     return r["content"].strip()
 
@@ -355,13 +358,17 @@ async def sync_feed(feed_id: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     start, end = now - timedelta(days=FEED_PAST_DAYS), now + timedelta(days=FEED_FUTURE_DAYS)
     try:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True,
-                                     headers={"User-Agent": "Verlium calendar sync"}) as c:
-            r = await c.get(feed_url(feed["url"]))
-            r.raise_for_status()
-        events = await asyncio.to_thread(parse_ics, r.content, start, end)
+        if feed["url"].startswith("school:"):
+            from . import school
+            events, start, end = await school.read(feed, start, end)
+        else:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True,
+                                         headers={"User-Agent": "Verlium calendar sync"}) as c:
+                r = await c.get(feed_url(feed["url"]))
+                r.raise_for_status()
+            events = await asyncio.to_thread(parse_ics, r.content, start, end)
     except Exception as e:
-        msg = (str(e) or type(e).__name__)[:3900]
+        msg = "Calendar sync failed. Check access and the connection settings (" + type(e).__name__ + ")."
         await db.execute("UPDATE calendar_feeds SET last_error = :e, last_synced = :t WHERE id = :id",
                          {"id": feed_id, "e": msg, "t": now})
         raise ValueError(f"Could not read calendar: {msg}") from e
@@ -422,6 +429,10 @@ REMIND_EVERY_S = 60
 
 async def due_reminders(limit: int = 20) -> list[dict[str, Any]]:
     """Open items whose reminder time has passed and that haven't been reminded yet."""
+    from . import companion
+    limit = await companion.available(limit)
+    if limit <= 0:
+        return []
     rows = await db.fetch_all(
         f"SELECT {ITEM_COLS} FROM planner_items WHERE deleted = 0 AND status = 'open' AND reminded_at IS NULL "
         "AND remind_at IS NOT NULL AND remind_at <= :now ORDER BY remind_at FETCH FIRST :n ROWS ONLY",
@@ -456,6 +467,8 @@ async def reminder_loop() -> None:
     await asyncio.sleep(30)
     while True:
         try:
+            from . import companion
+            await companion.tick(await companion.settings(), datetime.now(timezone.utc).replace(tzinfo=None))
             url = getattr(get_settings(), "ntfy_url", "") or ""
             if url:
                 for item in await due_reminders():

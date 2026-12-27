@@ -379,3 +379,21 @@ ALTER TABLE planner_items ADD (reminded_at TIMESTAMP)
 /
 CREATE INDEX planner_remind_idx ON planner_items(deleted, reminded_at, remind_at)
 /
+
+-- One row per review, saved conversation, annotation or preference.
+CREATE TABLE study_records (
+  id VARCHAR2(100) PRIMARY KEY,
+  notebook_id VARCHAR2(36) REFERENCES notebooks(id),
+  kind VARCHAR2(32) NOT NULL,
+  parent_id VARCHAR2(100),
+  payload JSON NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  deleted NUMBER(1) DEFAULT 0 NOT NULL
+)
+/
+CREATE INDEX study_records_idx ON study_records(kind, notebook_id, parent_id)
+/
+ALTER TABLE notebooks ADD (trashed_at TIMESTAMP WITH TIME ZONE)
+/
+ALTER TABLE calendar_feeds ADD (auth_enc CLOB)
+/

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'study.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 
@@ -297,6 +298,7 @@ class NotebookStore extends ChangeNotifier {
   // ---- chat threads ---------------------------------------------------------
   Future<void> openThread(String tid, {bool notify = true}) async {
     if (responding) stop();
+    _forgetPrivate();
     incognito = false;
     threadId = tid;
     activeSubChat = null;
@@ -308,6 +310,7 @@ class NotebookStore extends ChangeNotifier {
   /// Starting a new chat also makes the server recap the previous one for personalisation.
   void newChat({bool incognito = false}) {
     if (responding) stop();
+    _forgetPrivate();
     this.incognito = incognito;
     threadId = null;
     messages = [];
@@ -334,10 +337,12 @@ class NotebookStore extends ChangeNotifier {
   }
 
   Future<void> deleteThread(ChatThread t) async {
+    await Api.I.delete('/threads/${t.id}');
+    _discard((s)=>s.threadId==t.id);
+    await saveSubChats();
     threads.removeWhere((x) => x.id == t.id);
     if (threadId == t.id) newChat();
     notifyListeners();
-    await Api.I.delete('/threads/${t.id}');
   }
 
   /// "Branch to new chat": copies the chat up to this user message's answer into a new thread and opens it.
@@ -352,12 +357,15 @@ class NotebookStore extends ChangeNotifier {
   void editMessage(ChatMessage m, String text) {
     final i = messages.indexOf(m);
     if (i < 0 || responding || (text.trim().isEmpty && m.attachments.isEmpty)) return;
+    final removed=messages.skip(i).map((m)=>m.id).toSet();
+    _discard((s)=>removed.contains(s.answerId));
+    saveSubChats();
     messages.removeRange(i, messages.length);
     ask(text, attachments: m.attachments, replaceFrom: m.id);
   }
 
   // ---- ask -------------------------------------------------------------------
-  void ask(String question, {List<ChatAttachment>? attachments, String? replaceFrom}) {
+  void ask(String question, {List<ChatAttachment>? attachments, String? replaceFrom, String? model}) {
     final atts = attachments ?? readyAttachments;
     if (responding || (attachments == null && attachmentsUploading) || (question.trim().isEmpty && atts.isEmpty)) {
       return;
@@ -377,6 +385,7 @@ class NotebookStore extends ChangeNotifier {
     _answer = Api.I
         .ask(id, userMsg.content,
             messageId: userMsg.id,
+            model: model,
             threadId: incognito ? null : threadId,
             incognito: incognito,
             history: history,
@@ -508,31 +517,90 @@ class NotebookStore extends ChangeNotifier {
   void deleteSubChat(SubChat sub) {
     sub.stop();
     subChats.remove(sub);
+    if(sub.threadId!=null) unawaited(_removeRemote(sub.id));
     if (activeSubChat == sub) activeSubChat = null;
     notifyListeners();
     saveSubChats();
     sub.dispose();
   }
 
-  String get _subChatsKey => 'subchats_$id';
-
-  Future<void> _loadSubChats() async {
-    try {
-      final raw = (await SharedPreferences.getInstance()).getString(_subChatsKey);
-      if (raw == null) return;
-      for (final j in jsonDecode(raw) as List) {
-        subChats.add(SubChat.fromJson(this, Map<String, dynamic>.from(j as Map)));
-      }
-    } catch (_) {} // unreadable: start without them
+  void _discard(bool Function(SubChat) test) {
+    for(final sub in subChats.where(test).toList()){
+      subChats.remove(sub);
+      if(activeSubChat==sub)activeSubChat=null;
+      sub.stop();
+      sub.dispose();
+    }
   }
 
-  /// Saves the sub chats that have something in them (the newest 60).
-  Future<void> saveSubChats() async {
-    final keep = [for (final x in subChats) if (x.messages.any((m) => m.role == 'assistant' && !m.streaming)) x];
-    final list = keep.skip(keep.length > 60 ? keep.length - 60 : 0).map((x) => x.toJson()).toList();
-    try {
-      await (await SharedPreferences.getInstance()).setString(_subChatsKey, jsonEncode(list));
-    } catch (_) {}
+  void _forgetPrivate()=>_discard((s)=>s.threadId==null);
+  String get _subChatsKey => Study.key('subchats_$id');
+
+  Future<void> _removeRemote(String sid) async {
+    final prefs=await SharedPreferences.getInstance();
+    final key='$_subChatsKey:deleted:$sid';
+    await prefs.setBool(key,true);
+    try{
+      await Api.I.delete('/study/records/$sid');
+      await prefs.remove(key);
+    }catch(_){}
+  }
+
+  Future<void> _loadSubChats() async {
+    final prefs=await SharedPreferences.getInstance();
+    final old='subchats_$id';
+    final raw=prefs.getString(_subChatsKey)??prefs.getString(old);
+    final saved=<String,SubChat>{};
+    final deleted=prefs.getKeys().where((k)=>k.startsWith('$_subChatsKey:deleted:')).map((k)=>k.split(':').last).toSet();
+    for(final sid in deleted){unawaited(_removeRemote(sid));}
+    if(raw!=null){
+      try{
+        for(final j in jsonDecode(raw) as List){
+          final sub=SubChat.fromJson(this,Map<String,dynamic>.from(j));
+          if(threads.any((t)=>t.id==sub.threadId)&&!deleted.contains(sub.id))saved[sub.id]=sub;
+        }
+      }catch(_){}
+    }
+    try{
+      final records=await Study.fetch('subchat',id);
+      final remoteIds=records.map((r)=>r['id']).toSet();
+      saved.removeWhere((sid,_)=>prefs.getBool('$_subChatsKey:synced:$sid')==true&&!remoteIds.contains(sid));
+      for(final r in records){
+        final sub=SubChat.fromJson(this,r['payload']);
+        if(deleted.contains(sub.id)||!threads.any((t)=>t.id==sub.threadId))continue;
+        if(!saved.containsKey(sub.id)||saved[sub.id]!.messages.length<=sub.messages.length){
+          saved[sub.id]=sub;
+          await prefs.setBool('$_subChatsKey:synced:${sub.id}',true);
+        }
+      }
+    }catch(_){}
+    subChats.clear();
+    subChats.addAll(saved.values);
+    await saveSubChats();
+    await prefs.remove(old);
+    for(final s in saved.values){
+      if(prefs.getBool('$_subChatsKey:synced:${s.id}')!=true)unawaited(_sync(s));
+    }
+  }
+
+  Future<void> _sync(SubChat s)async{
+    if(s.threadId==null||!subChats.contains(s))return;
+    final prefs=await SharedPreferences.getInstance();
+    final key='$_subChatsKey:synced:${s.id}';
+    await prefs.setBool(key,false);
+    try{
+      await Study.put('subchat',s.toJson(),id:s.id,parent:s.threadId,course:id);
+      await prefs.setBool(key,true);
+    }on ApiException catch(e){
+      if(e.status==409&&subChats.remove(s)){await saveSubChats();if(hasListeners)notifyListeners();}
+    }catch(_){}
+  }
+
+  Future<void> saveSubChats([SubChat? changed]) async {
+    final list=[for(final s in subChats)if(s.threadId!=null&&s.messages.any((m)=>m.role=='assistant'&&!m.streaming))s.toJson()];
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString(_subChatsKey,jsonEncode(list));
+    if(changed!=null)await _sync(changed);
   }
 
   Future<ChatAttachment> uploadSnip(Uint8List png) async => ChatAttachment.fromJson(
@@ -540,6 +608,8 @@ class NotebookStore extends ChangeNotifier {
 
   Future<void> clearChat() async {
     await Api.I.delete('/notebooks/$id/chat');
+    _discard((_)=>true);
+    await saveSubChats();
     threads.clear();
     newChat();
   }
@@ -617,6 +687,19 @@ class NotebookStore extends ChangeNotifier {
     a.status = 'accepted';
     notifyListeners();
     await _saveAction(m, a);
+  }
+
+  Future<void> acceptSave(ChatMessage message,ChatAction a,String content)async{
+    if(a.type=='note'){
+      await createNote(title:a.title,content:content);
+    }else if(a.type=='link'){
+      await addLinks([content]);
+    }else{
+      await addText(content,title:a.title);
+    }
+    a.status='accepted';
+    notifyListeners();
+    await _saveAction(message,a);
   }
 
   Future<void> dismissAction(ChatMessage m, ChatAction a) async {
@@ -744,14 +827,14 @@ class SubChat extends ChangeNotifier {
   void clearFocus() => setFocus('', null);
 
   /// History sent with a question: the main chat's context first (it always ends with the answer this is
-  /// about), then the latest of this chat; the server reads the last 12.
+  /// about), then the latest of this chat. The server fits them to the model context window.
   List<Map<String, String>> _history() {
     final own = [
       for (final m in messages.where((m) => !m.streaming && m.error == null && m.content.isNotEmpty))
         {'role': m.role, 'content': m.content},
     ];
-    final mine = own.skip(own.length > 6 ? own.length - 6 : 0).toList();
-    final room = 12 - mine.length;
+    final mine = own.skip(own.length > 80 ? own.length - 80 : 0).toList();
+    final room = 96 - mine.length;
     return [...context.skip(context.length > room ? context.length - room : 0), ...mine];
   }
 
@@ -814,7 +897,7 @@ class SubChat extends ChangeNotifier {
     reply.streaming = false;
     _sub = null;
     notifyListeners();
-    store.saveSubChats();
+    if(threadId!=null)store.saveSubChats(this);
   }
 
   void stop() {

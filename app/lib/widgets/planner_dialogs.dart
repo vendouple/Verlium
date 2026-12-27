@@ -73,6 +73,18 @@ Future<PlannerItem?> editPlannerItem(BuildContext context, PlannerStore store, P
           icon: const Icon(Icons.delete_outline, size: 18),
           label: const Text('Delete'),
         ),
+        if(item.dueAt!=null&&item.origin!='feed')
+          TextButton.icon(icon:const Icon(Icons.repeat),label:const Text('Repeat'),onPressed:()async{
+            final interval=await showDialog<int>(context:context,builder:(x)=>SimpleDialog(title:const Text('Create more occurrences'),children:[
+              for(final (days,name) in [(1,'Daily'),(7,'Weekly'),(14,'Every two weeks')])
+                SimpleDialogOption(onPressed:()=>Navigator.pop(x,days),child:Text(name))]));
+            if(interval==null||!c.mounted)return;
+            final count=int.tryParse(await promptText(c,title:'Additional occurrences',label:'1–100',initial:'4')??'');
+            if(count==null||count<1||count>100||!c.mounted)return;
+            DateTime? shift(DateTime? date,int n)=>date==null?null:DateTime(date.year,date.month,date.day+interval*n,date.hour,date.minute);
+            final copies=[for(int n=1;n<=count;n++)_copy(draft)..id=null..status='open'..dueAt=shift(draft.dueAt,n)..endAt=shift(draft.endAt,n)..remindAt=shift(draft.remindAt,n)];
+            try{await store.saveAll(copies);if(c.mounted)Navigator.pop(c);}catch(e){if(c.mounted)toast(c,e.toString());}
+          }),
         if (item.isDeadline || item.kind == 'exam')
           TextButton.icon(
             onPressed: () async {
@@ -98,7 +110,8 @@ Future<PlannerItem?> editPlannerItem(BuildContext context, PlannerStore store, P
   );
   if (result == null || !save) return result;
   try {
-    return await store.save(result);
+    final saved=await store.save(result);
+    return saved;
   } catch (e) {
     if (context.mounted) toast(context, e.toString());
     return null;
@@ -506,12 +519,13 @@ class _Thinking extends StatelessWidget {
 
 /// Capture inbox: paste text, attach or drop a PDF/image/text file, or paste a screenshot. The model proposes
 /// items; the user ticks the ones to keep.
-Future<void> showCaptureDialog(BuildContext context, PlannerStore store) =>
-    showDialog(context: context, builder: (_) => _CaptureDialog(store: store));
+Future<void> showCaptureDialog(BuildContext context, PlannerStore store,{String initial="",String? filename,Uint8List? bytes}) =>
+    showDialog(context: context, builder: (_) => _CaptureDialog(store: store,initial:initial,filename:filename,bytes:bytes));
 
 class _CaptureDialog extends StatefulWidget {
   final PlannerStore store;
-  const _CaptureDialog({required this.store});
+  final String initial;final String? filename;final Uint8List? bytes;
+  const _CaptureDialog({required this.store,required this.initial,this.filename,this.bytes});
 
   @override
   State<_CaptureDialog> createState() => _CaptureDialogState();
@@ -519,9 +533,9 @@ class _CaptureDialog extends StatefulWidget {
 
 class _CaptureDialogState extends State<_CaptureDialog> {
   static const _exts = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'txt', 'md', 'ics', 'csv', 'html'];
-  final _text = TextEditingController();
-  String? _fileName;
-  Uint8List? _bytes;
+  late final _text=TextEditingController(text:widget.initial);
+  late String? _fileName=widget.filename;
+  late Uint8List? _bytes=widget.bytes;
   bool _busy = false, _dragging = false;
   String? _error;
   List<PlannerItem>? _found;

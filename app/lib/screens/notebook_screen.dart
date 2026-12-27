@@ -18,8 +18,9 @@ import 'planner_screen.dart';
 /// Notebook page: 3 resizable panels at ≥1051 px, tabs [Sources | Chat | Studio] below (UI-SPEC §2).
 class NotebookScreen extends StatefulWidget {
   final String notebookId;
+  final String? initialThread;
   final bool openAddSources;
-  const NotebookScreen({super.key, required this.notebookId, this.openAddSources = false});
+  const NotebookScreen({super.key, required this.notebookId, this.initialThread, this.openAddSources = false});
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -42,6 +43,7 @@ class _NotebookScreenState extends State<NotebookScreen> with SingleTickerProvid
     _loadWidths();
     store.chatRequests.addListener(() => _gotoTab(1));
     store.load().then((_) {
+      if (mounted && widget.initialThread!=null) store.openThread(widget.initialThread!);
       if (widget.openAddSources && mounted) showAddSources(context, store);
     });
   }

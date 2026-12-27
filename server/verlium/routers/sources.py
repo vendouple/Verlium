@@ -204,4 +204,5 @@ async def delete_source(sid: str):
     await _get(sid)
     await db.execute("DELETE FROM chunks WHERE source_id=:id", {"id": sid})
     await db.execute("UPDATE sources SET deleted=1 WHERE id=:id", {"id": sid})
+    await db.execute("DELETE FROM study_records WHERE kind IN ('tags','update') AND parent_id=:id", {"id": sid})
     return {"ok": True}

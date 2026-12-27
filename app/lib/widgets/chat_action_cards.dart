@@ -5,6 +5,8 @@ import '../api/models.dart';
 import '../state/notebook_store.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'planner_dialogs.dart';
+import '../state/planner_store.dart';
 
 /// Cards under an answer for what the chat suggested with its tools (2.0.0): a Studio output to make, and to-dos
 /// or reminders to add to the planner. Nothing happens until the user taps Create or Add.
@@ -30,7 +32,7 @@ class ChatActionCards extends StatelessWidget {
               opacity: t.clamp(0, 1),
               child: Transform.translate(offset: Offset(0, (1 - t) * 16), child: child),
             ),
-            child: a.kind == 'studio'
+            child: a.kind=='save'?_SaveCard(store,message,a):a.kind == 'studio'
                 ? _StudioCard(store: store, message: message, action: a)
                 : _TasksCard(store: store, message: message, action: a),
           ),
@@ -236,6 +238,15 @@ class _TasksCardState extends State<_TasksCard> {
           Material(
             type: MaterialType.transparency,
             child: CheckboxListTile(
+              secondary: IconButton(icon: const Icon(Icons.edit_outlined),tooltip:'Edit proposal',onPressed:_busy?null:()async{
+                final planner=PlannerStore();
+                try{
+                  await planner.load();
+                  if(!context.mounted)return;
+                  final edited=await editPlannerItem(context,planner,PlannerItem.fromJson(a.items[i]),save:false);
+                  if(edited!=null&&mounted)setState(()=>a.items[i]=edited.toJson());
+                }finally{planner.dispose();}
+              }),
               value: _chosen[i],
               onChanged: _busy ? null : (x) => setState(() => _chosen[i] = x ?? false),
               controlAffinity: ListTileControlAffinity.leading,
@@ -283,5 +294,37 @@ class _Chip extends StatelessWidget {
         Text(label, style: vText(12, 16, color: v.text)),
       ]),
     );
+  }
+}
+
+class _SaveCard extends StatefulWidget{
+  final NotebookStore store;
+  final ChatMessage message;
+  final ChatAction action;
+  const _SaveCard(this.store,this.message,this.action);
+  @override
+  State<_SaveCard> createState()=>_SaveCardState();
+}
+
+class _SaveCardState extends State<_SaveCard>{
+  bool busy=false;
+  @override
+  Widget build(BuildContext context){
+    final a=widget.action;
+    return Card(child:ListTile(title:Text(a.title),
+      subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(a.focus,maxLines:3,overflow:TextOverflow.ellipsis),
+        if(a.status=='accepted')const Text('Saved')else Wrap(children:[
+          TextButton(onPressed:busy?null:()=>widget.store.dismissAction(widget.message,a),child:const Text('Dismiss')),
+          FilledButton.tonal(onPressed:busy?null:()async{
+            final text=await promptText(context,title:a.title,initial:a.focus,label:a.type=='note'?'Note':'New source',maxLines:a.type=='link'?2:8);
+            if(text==null||text.trim().isEmpty||!mounted)return;
+            setState(()=>busy=true);
+            try{await widget.store.acceptSave(widget.message,a,text.trim());}
+            catch(e){if(context.mounted)toast(context,e.toString());}
+            finally{if(mounted)setState(()=>busy=false);}
+          },child:Text(a.type=='note'?'Review note':'Review source')),
+        ]),
+      ])));
   }
 }

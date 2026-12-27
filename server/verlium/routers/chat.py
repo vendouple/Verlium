@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import attachments, blobs, chat_actions, compat, db, mathcheck, memory, planner, rag, turns, worker
+from .. import conversation, attachments, blobs, chat_actions, compat, db, mathcheck, memory, planner, rag, turns, worker
 from ..providers import ProviderError, require_role
 from .notebooks import get_or_404
 
@@ -59,6 +59,7 @@ class HistoryItem(BaseModel):
 class AskIn(BaseModel):
     id: str | None = None                 # client id for the user message
     question: str
+    model: str | None = None
     thread_id: str | None = None          # None = start a new thread (ignored when incognito)
     incognito: bool = False               # nothing is stored; the client sends its own history
     history: list[HistoryItem] = []       # incognito only
@@ -137,22 +138,27 @@ async def rename_thread(tid: str, body: ThreadPatch):
 
 @router.delete("/threads/{tid}")
 async def delete_thread(tid: str):
+    await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND parent_id=:id", {"id": tid})
     await db.execute("UPDATE chat_messages SET deleted=1 WHERE thread_id=:id", {"id": tid})
     await db.execute("UPDATE chat_threads SET deleted=1 WHERE id=:id", {"id": tid})
     return {"ok": True}
 
 
 @router.get("/threads/{tid}/messages")
-async def thread_messages(tid: str):
-    return await db.fetch_all(f"SELECT {MSG_COLS} FROM chat_messages WHERE thread_id=:id AND deleted=0 "
+async def thread_messages(tid: str, x_verlium_app: str = Header(default="")):
+    rows = await db.fetch_all(f"SELECT {MSG_COLS} FROM chat_messages WHERE thread_id=:id AND deleted=0 "
                               "ORDER BY created_at", {"id": tid})
+    if not compat.app_at_least(x_verlium_app, "3.0.0"):
+        for row in rows:
+            row["actions"] = [a for a in row.get("actions") or [] if a.get("kind") != "save"]
+    return rows
 
 
 @router.post("/threads/{tid}/branch")
 async def branch_thread(tid: str, body: BranchIn):
     """Copy the chat up to and including this user message's answer into a new thread."""
     src = await db.fetch_one(f"SELECT {THREAD_COLS} FROM chat_threads WHERE id=:id AND deleted=0", {"id": tid})
-    msgs = await thread_messages(tid)
+    msgs = await thread_messages(tid, "3.0.0")
     at = next((i for i, m in enumerate(msgs) if m["id"] == body.message_id), None)
     if not src or at is None:
         raise HTTPException(404, "Message not found")
@@ -173,6 +179,7 @@ async def branch_thread(tid: str, body: BranchIn):
 
 @router.delete("/notebooks/{nid}/chat")
 async def clear_history(nid: str):
+    await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND notebook_id=:id", {"id": nid})
     await db.execute("UPDATE chat_messages SET deleted=1 WHERE notebook_id=:id", {"id": nid})
     await db.execute("UPDATE chat_threads SET deleted=1 WHERE notebook_id=:id", {"id": nid})
     return {"ok": True}
@@ -197,6 +204,8 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
     except ProviderError as e:
         raise HTTPException(400, str(e))
 
+    if body.model and body.model.strip():
+        cfg.model_id = body.model.strip()[:250]
     if body.source_ids is None:
         sids = [r["id"] for r in await db.fetch_all(
             "SELECT id FROM sources WHERE notebook_id=:id AND deleted=0 AND selected=1 AND status='ready'", {"id": nid})]
@@ -205,7 +214,7 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
 
     thread_id = None
     if body.incognito:
-        hist = [h.model_dump() for h in body.history[-12:]]
+        hist = [h.model_dump() for h in body.history[-96:]]
     else:
         thread_id = body.thread_id
         if not thread_id or not await db.fetch_one("SELECT id FROM chat_threads WHERE id=:id AND deleted=0",
@@ -222,20 +231,33 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
                     "UPDATE chat_messages SET deleted=1 WHERE thread_id=:t AND deleted=0 AND created_at >= "
                     "(SELECT created_at FROM chat_messages WHERE id=:m AND thread_id=:t)",
                     {"t": thread_id, "m": body.replace_from})
+                await db.execute("DELETE FROM study_records r WHERE parent_id=:t AND kind IN ('bookmark','subchat') "
+                                 "AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.thread_id=:t AND m.deleted=0 "
+                                 "AND m.id=JSON_VALUE(r.payload, '$.answer_id'))", {"t": thread_id})
         hist = await db.fetch_all(
-            "SELECT role, content, attachments FROM (SELECT role, content, attachments, created_at FROM chat_messages "
-            "WHERE thread_id=:id AND deleted=0 ORDER BY created_at DESC FETCH FIRST 12 ROWS ONLY) ORDER BY created_at",
+            "SELECT role,content,attachments FROM (SELECT role,content,attachments,created_at, "
+            "ROW_NUMBER() OVER (ORDER BY created_at DESC) recent_rank, ROW_NUMBER() OVER (ORDER BY created_at) first_rank "
+            "FROM chat_messages WHERE thread_id=:id AND deleted=0) WHERE recent_rank<=96 OR first_rank=1 ORDER BY created_at",
             {"id": thread_id})
+        # A numbered follow-up often points back to the worksheet in a previous photo.
+        if not atts and re.search(r"\b(?:number|num|question|problem|part|exercise|q)\s*#?\s*\d+|#\d+", question, re.I):
+            previous = next(([a["id"] for a in h["attachments"] if a.get("kind") == "image"]
+                             for h in reversed(hist) if h.get("attachments") and h["role"] == "user"
+                             and any(a.get("kind") == "image" for a in h["attachments"])), [])
+            if previous:
+                atts = await attachments.load(nid, previous)
         for h in hist:
             if h.get("attachments"):
                 names = ", ".join(a.get("name") or a.get("kind") for a in h["attachments"])
                 h["content"] = f"[Attached: {names}]\n{h['content'] or ''}"
 
     personal, n_mem, recap = ("", 0, False) if body.incognito else await memory.context_block(nid, thread_id, question)
-    hist_chars = sum(len(h["content"] or "") for h in hist) + len(personal)
+    history_budget = max(2000, min(150000, int(rag.budgets(cfg, len(question) + len(personal)) * .65)))
+    hist = conversation.history_for(hist, question, history_budget)
+    hist_chars = len(question) + sum(len(h["content"] or "") for h in hist) + len(personal)
     t0 = time.perf_counter()
     found: dict = {}
-    chunks = await rag.retrieve(nid, question, sids, rag.budgets(cfg, hist_chars), found)
+    chunks = await rag.retrieve(nid, conversation.retrieval_query(hist, question), sids, rag.budgets(cfg, hist_chars), found)
     search_ms = round((time.perf_counter() - t0) * 1000)
 
     n_src = len({c.source_id for c in chunks})
@@ -271,6 +293,8 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
     tool_settings = await chat_actions.get_settings()
     action_tools = [] if body.aside or not compat.app_at_least(x_verlium_app, "2.0.0") else \
         chat_actions.tools_for(tool_settings, bool(sids))
+    if not body.aside and compat.app_at_least(x_verlium_app, "3.0.0"):
+        action_tools.append(chat_actions.SAVE_TOOL)
     extra_system = "\n\n".join(filter(None, [
         await chat_actions.planner_context(body.now, nid) if any(
             t["function"]["name"] == "suggest_tasks" for t in action_tools) else "",
@@ -299,6 +323,7 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
         use_tools = cfg.params.get("tools") is not False and cfg.model_id not in mathcheck.NO_TOOLS
         extra: list[dict] = []
         rounds, retried_images = 0, False
+        continuations = 0
         tried: list[tuple[str, bool]] = []  # optional parameters left out after a rejection (name, named in the error)
         used = {"output": 0, "reasoning": 0, "prompt": 0}
         stats: dict = {}
@@ -354,6 +379,14 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
             used["reasoning"] += (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
             used["prompt"] += u.get("prompt_tokens") or 0
             if not calls:
+                fragment = "".join(text_parts[round_start:])
+                if stats.get("finish_reason") == "length" and fragment.strip() and continuations < 2:
+                    continuations += 1
+                    use_tools = False
+                    extra.extend([{"role": "assistant", "content": fragment},
+                                  {"role": "user", "content": conversation.RESUME}])
+                    yield sse("step", {"type": "model", "label": "Continuing answer", "detail": "Output limit reached"})
+                    continue
                 break
             if rounds >= mathcheck.MAX_TOOL_ROUNDS:
                 use_tools = False  # enough checking: make it answer
@@ -396,6 +429,7 @@ async def ask(nid: str, body: AskIn, x_verlium_app: str = Header(default="")):
         thinking = "".join(think_parts).strip() or None
         mid = db.new_id()
         if not body.incognito:
+            steps[-1].update(model=cfg.model_id, usage=used)
             await db.execute(
                 "INSERT INTO chat_messages (id, notebook_id, thread_id, role, content, citations, thinking, steps, "
                 "actions) VALUES (:id, :nb, :t, 'assistant', :c, :cit, :th, :st, :ac)",
@@ -429,11 +463,13 @@ async def _run_action(nid: str, call: dict, done: list[dict], settings: dict, no
                       sids: list[str]) -> tuple[dict | None, str]:
     """One suggest_studio / suggest_tasks call -> (the action for the app, the tool result for the model)."""
     name = call["name"]
-    kind = "studio" if name == "suggest_studio" else "tasks"
+    kind = name.removeprefix("suggest_")
     if any(a["kind"] == kind for a in done):
         return None, f"You already called {name} in this answer; answer without calling it again."
     args = chat_actions._args(call["arguments"])
-    if kind == "studio":
+    if kind == "save":
+        action = chat_actions.save_action(args)
+    elif kind == "studio":
         action = chat_actions.studio_action(args, settings)  # always a suggestion: made only when the user taps Create
     else:
         action = chat_actions.tasks_action(args, now, await planner._courses(), nid)

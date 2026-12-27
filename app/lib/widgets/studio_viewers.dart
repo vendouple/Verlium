@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../state/study.dart';
+import 'package:uuid/uuid.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../state/notebook_store.dart';
@@ -202,10 +204,39 @@ class _ReportView extends StatelessWidget {
 
 // ---- flashcards -----------------------------------------------------------------------------
 
+/// Uses the regular studio viewers so offline attempts enter the same review schedule.
+class OfflineDeck extends StatefulWidget {
+  final String course;
+  final StudioOutput output;
+  const OfflineDeck(this.course,this.output,{super.key});
+  @override
+  State<OfflineDeck> createState()=>_OfflineDeckState();
+}
+
+class _OfflineDeckState extends State<OfflineDeck>{
+  late final store=NotebookStore(widget.course);
+  @override
+  void dispose(){
+    store.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar:AppBar(title:Text(widget.output.title)),
+    body:SafeArea(child:Center(child:ConstrainedBox(
+      constraints:const BoxConstraints(maxWidth:850),
+      child:Padding(padding:const EdgeInsets.all(12), child:widget.output.type=='quiz'
+        ? _QuizView(store:store,output:widget.output,offline:true)
+        : _FlashcardsView(store:store,output:widget.output,offline:true)),
+    ))),
+  );
+}
+
 class _FlashcardsView extends StatefulWidget {
   final NotebookStore store;
   final StudioOutput output;
-  const _FlashcardsView({required this.store, required this.output});
+  final bool offline;
+  const _FlashcardsView({required this.store, required this.output, this.offline=false});
 
   @override
   State<_FlashcardsView> createState() => _FlashcardsViewState();
@@ -305,6 +336,7 @@ class _FlashcardsViewState extends State<_FlashcardsView> {
             IconButton(onPressed: _i > 0 ? () => _go(-1) : null, icon: const Icon(Icons.arrow_back_rounded)),
             const SizedBox(width: 8),
             _countBtn(Icons.close_rounded, _wrong, v.error, () {
+              Study.log(widget.store.id,widget.output.title,c['front'].toString(),c['back'].toString(),false,session:widget.output.id);
               setState(() => _wrong++);
               _go(1);
             }),
@@ -312,13 +344,14 @@ class _FlashcardsViewState extends State<_FlashcardsView> {
             Text('${_i + 1} / ${cards.length}', style: vText(14, 20, color: v.textStrong)),
             const SizedBox(width: 12),
             _countBtn(Icons.check_rounded, _right, v.success, () {
+              Study.log(widget.store.id,widget.output.title,c['front'].toString(),c['back'].toString(),true,session:widget.output.id);
               setState(() => _right++);
               _go(1);
             }),
             const SizedBox(width: 8),
             IconButton(onPressed: _i < cards.length - 1 ? () => _go(1) : null, icon: const Icon(Icons.arrow_forward_rounded)),
           ]),
-          TextButton.icon(
+          if(!widget.offline) TextButton.icon(
             onPressed: () => widget.store.ask('Explain this flashcard using the sources.\n'
                 'Front: ${c['front']}\nBack: ${c['back']}'),
             icon: const Icon(Icons.chat_outlined, size: 16),
@@ -342,7 +375,8 @@ class _FlashcardsViewState extends State<_FlashcardsView> {
 class _QuizView extends StatefulWidget {
   final NotebookStore store;
   final StudioOutput output;
-  const _QuizView({required this.store, required this.output});
+  final bool offline;
+  const _QuizView({required this.store, required this.output, this.offline=false});
 
   @override
   State<_QuizView> createState() => _QuizViewState();
@@ -353,7 +387,9 @@ class _QuizViewState extends State<_QuizView> {
   final Map<int, int> _answers = {};
   bool _hint = false;
 
-  List<Map> get _qs => List<Map>.from(widget.output.content['questions'] ?? const []);
+  String _session=const Uuid().v4();
+  List<Map>? _retry;
+  List<Map> get _qs => _retry?? List<Map>.from(widget.output.content['questions'] ?? const []);
 
   @override
   Widget build(BuildContext context) {
@@ -378,7 +414,7 @@ class _QuizViewState extends State<_QuizView> {
             icon: const Icon(Icons.lightbulb_outline, size: 16),
             label: const Text('Hint'),
           ),
-        if (picked != null)
+        if (picked != null && !widget.offline)
           TextButton.icon(
             onPressed: () => widget.store.ask('Explain this quiz question using the sources.\n'
                 'Question: ${q['question']}\nCorrect answer: ${opts.firstWhere((o) => o['correct'] == true)['text']}'),
@@ -418,7 +454,14 @@ class _QuizViewState extends State<_QuizView> {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: answered ? null : () => setState(() => _answers[_i] = k),
+          onTap: answered ? null : () {
+            final q=_qs[_i];
+            final right=List<Map>.from(q['options']).where((x)=>x['correct']==true);
+            Study.log(widget.store.id,q['topic']??widget.output.title,q['question'].toString(),
+              right.map((x)=>[x['text'],x['rationale']].whereType<String>().join(' — ')).join(' / '),
+              correct,given:o['text'],session:_session);
+            setState(() => _answers[_i] = k);
+          },
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(border: Border.all(color: border, width: answered && border != v.outline ? 2 : 1), borderRadius: BorderRadius.circular(12)),
@@ -448,10 +491,11 @@ class _QuizViewState extends State<_QuizView> {
 
   Widget _summary(List<Map> qs) {
     final v = context.v;
+    final missed=<Map>[];
     var score = 0;
     _answers.forEach((qi, oi) {
       final opts = List<Map>.from(qs[qi]['options'] ?? const []);
-      if (oi < opts.length && opts[oi]['correct'] == true) score++;
+      if (oi < opts.length && opts[oi]['correct'] == true) {score++;} else {missed.add(qs[qi]);}
     });
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -459,7 +503,11 @@ class _QuizViewState extends State<_QuizView> {
         const SizedBox(height: 8),
         Text(score == qs.length ? 'Perfect score!' : 'Nice work. Review the ones you missed.', style: vText(15, 22, color: v.textMuted)),
         const SizedBox(height: 16),
+        if(missed.isNotEmpty) FilledButton.tonal(onPressed:()=>setState((){
+          _retry=missed;_session=const Uuid().v4();_i=0;_hint=false;_answers.clear();
+        }),child:Text('Retry ${missed.length} missed')),
         FilledButton(onPressed: () => setState(() {
+              _retry=null;_session=const Uuid().v4();_hint=false;
               _i = 0;
               _answers.clear();
             }), child: const Text('Retake quiz')),
@@ -495,7 +543,7 @@ class _MindMapView extends StatefulWidget {
 }
 
 class _MindMapViewState extends State<_MindMapView> {
-  late _MNode _root = _MNode.from(Map.from(widget.output.content['root'] ?? {'label': widget.output.title}), 0);
+  late final _MNode _root = _MNode.from(Map.from(widget.output.content['root'] ?? {'label': widget.output.title}), 0);
   final _tc = TransformationController();
   static const _hGap = 56.0, _vGap = 10.0, _nodeH = 36.0;
 

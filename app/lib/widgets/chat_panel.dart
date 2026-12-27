@@ -14,6 +14,7 @@ import '../theme.dart';
 import 'activity_glyphs.dart';
 import 'add_sources_dialog.dart';
 import 'chat_action_cards.dart';
+import 'answer_menu.dart';
 import 'chat_attachments.dart';
 import 'chat_extras.dart';
 import 'common.dart';
@@ -787,6 +788,7 @@ class _ChatPanelState extends State<ChatPanel> {
             _Actions(
               onSave: () => _saveToNote(m.content, m.citations),
               copyText: m.content,
+              menu: AnswerMenu(store,m),
               onSnip: () => setState(() => _snipping = _snipping == m.id ? null : m.id),
               onAsk: () => _askAbout(m, ''),
             ),
@@ -1183,14 +1185,16 @@ class _Actions extends StatelessWidget {
   final String copyText;
   final VoidCallback? onSnip; // box part of the answer (maths, a visual) and ask about it
   final VoidCallback? onAsk; // a sub chat about the whole answer (2.1.0)
-  const _Actions({required this.onSave, required this.copyText, this.onSnip, this.onAsk});
+  final Widget? menu;
+  const _Actions({this.menu,required this.onSave, required this.copyText, this.onSnip, this.onAsk});
 
   @override
   Widget build(BuildContext context) {
     final v = context.v;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
-      child: Row(
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
@@ -1230,6 +1234,7 @@ class _Actions extends StatelessWidget {
               onPressed: onSnip,
               icon: const Icon(Icons.highlight_alt_rounded),
             ),
+          ?menu,
         ],
       ),
     );
