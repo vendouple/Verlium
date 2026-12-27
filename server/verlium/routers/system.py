@@ -14,6 +14,7 @@ import logging
 import subprocess
 import time
 import tomllib
+from importlib import metadata
 from pathlib import Path
 
 import httpx
@@ -45,11 +46,14 @@ def _git(*args: str) -> str | None:
 
 
 def server_version() -> str:
-    """The server's own version, X.Y.Z from server/pyproject.toml (apart from the app's). "dev" if unreadable."""
+    """Prefer the checkout during a source upgrade. A wheel carries its own distribution metadata."""
     try:
         return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
     except (OSError, KeyError, tomllib.TOMLDecodeError):
-        return "dev"
+        try:
+            return metadata.version("verlium-server") or "dev"
+        except metadata.PackageNotFoundError:
+            return "dev"
 
 
 def current_commit() -> str | None:

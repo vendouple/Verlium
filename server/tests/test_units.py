@@ -66,7 +66,10 @@ def test_text_decoding():
 
 
 def test_schema_splits():
+    from importlib.resources import files
+
     sql = (Path(__file__).parents[1] / "verlium" / "schema.sql").read_text(encoding="utf-8")
+    assert files("verlium").joinpath("schema.sql").read_text(encoding="utf-8") == sql
     stmts = statements(sql)
     assert len(stmts) > 15
     assert all(not s.rstrip().endswith("/") for s in stmts)
@@ -223,6 +226,28 @@ def test_scanned_pdf_pages_are_found_and_rendered():
 
 def test_server_version_is_plain_xyz():
     import re
+    import tomllib
 
+    from verlium.main import app
     from verlium.routers.system import server_version
+    project = Path(__file__).parents[1] / "pyproject.toml"
+    assert server_version() == app.version == tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", server_version())
+
+
+def test_checkout_and_packaged_server_versions(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from verlium.routers import system
+
+    project = tmp_path / "pyproject.toml"
+    installed = Mock(return_value="3.0.0")
+    monkeypatch.setattr(system, "PYPROJECT", project)
+    monkeypatch.setattr(system.metadata, "version", installed)
+    assert system.server_version() == "3.0.0"
+    installed.assert_called_once_with("verlium-server")
+    installed.side_effect = system.metadata.PackageNotFoundError
+    assert system.server_version() == "dev"
+    project.write_text('[project]\nversion = "3.0.1"\n', encoding="utf-8")
+    assert system.server_version() == "3.0.1"
+    assert installed.call_count == 2

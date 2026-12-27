@@ -33,7 +33,7 @@ The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94f
 
 ## Local verification and code map
 
-- From `server`, run `python -m pip install -e ".[dev]"` followed by `python -m pytest -q`. The local suite passed 145 tests with user warnings treated as errors.
+- From `server`, run `python -m pip install -e ".[dev]"` followed by `python -m pytest -q`. All 146 tests passed with user warnings treated as errors in the checkout and in a separate wheel installation. The server job tests the installed package with `python -I -m pytest -q --import-mode=importlib` and checks the API version and packaged migration script.
 - The separate `python -m pytest -q integration` rehearsal requires an empty, disposable `VERLIUM_CI` schema with Oracle Text access on local `FREEPDB1`. See the `oracle` job in [tests.yml](../.github/workflows/tests.yml) for `VERLIUM_TEST_ORACLE_PORT` and `VERLIUM_TEST_ORACLE_PASSWORD`. Keep this separate from staging and production.
 - From `app`, run `flutter pub get`, `dart analyze lib test tool` and `flutter test`. The standard run has 145 tests plus one optional screenshot. To exercise it, point `VERLIUM_RENDER` at a saved Markdown answer and run `flutter test test/render_answer_test.dart --update-goldens`. Inspect the result under `test/shots/`. The local run used a synthetic geometry lesson.
 - Conversation behavior lives in `server/verlium/conversation.py`, `rag.py` and `routers/chat.py`. Study endpoints and import/export are in `routers/study.py`, `export.py`, `school.py` and `companion.py`.

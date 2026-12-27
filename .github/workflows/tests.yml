@@ -21,8 +21,9 @@ jobs:
           python-version: "3.12"
       - working-directory: server
         run: |
-          pip install -e ".[dev]"
-          python -m pytest -q
+          # Resolve imports from the installed wheel. The Oracle job exercises the editable checkout.
+          python -m pip install ".[dev]"
+          python -I -m pytest -q --import-mode=importlib
 
   app:
     runs-on: ubuntu-latest
