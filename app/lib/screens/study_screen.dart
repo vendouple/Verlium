@@ -248,19 +248,22 @@ class _StudyState extends State<StudyScreen> {
         .toList();
   }
 
+  Iterable<Json> historyBefore(int index) sync* {
+    for (final m in chat.take(index)) {
+      yield {'role': 'user', 'content': m['q']};
+      yield {'role': 'assistant', 'content': m['content']};
+    }
+  }
+
   Future<void> ask(String mode) => run(() async {
-    final query = input.text.trim();
+    final continuing = mode == 'continue';
+    final query = continuing ? 'Continue where you left off.' : input.text.trim();
     if (query.isEmpty && mode != 'formula') throw Exception('Enter a question first.');
-    final history = [
-      for (final m in chat.reversed.take(48).toList().reversed) ...[
-        {'role': 'user', 'content': m['q']},
-        {'role': 'assistant', 'content': m['content']},
-      ],
-    ];
+    final history = TutorReply.history(historyBefore(chat.length));
     final weak = Review.schedule(selected).where((r) => r.streak == 0).map((r) => r.data['topic']).toSet();
     final request = reply = TutorReply();
     pending = query.isEmpty ? 'Formula sheet' : query;
-    input.clear();
+    if (!continuing) input.clear();
     toLatest();
     try {
       final result = await request.send(
@@ -279,10 +282,18 @@ class _StudyState extends State<StudyScreen> {
       if (!mounted) return;
       error = request.error;
       if (result['content'].toString().isEmpty) {
-        if (input.text.isEmpty) input.text = query;
+        if (!continuing && input.text.isEmpty) input.text = query;
         return;
       }
-      chat.add({...result, 'q': pending});
+      if (continuing) {
+        chat.last = {
+          ...chat.last,
+          'content': '${chat.last['content']}${result['content']}',
+          'truncated': result['truncated'] == true,
+        };
+      } else {
+        chat.add({...result, 'q': pending});
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -411,12 +422,7 @@ class _StudyState extends State<StudyScreen> {
           '$lessonId:$index',
           m['content'],
           background: m['q'],
-          history: [
-            for (final prior in chat.take(index)) ...[
-              {'role': 'user', 'content': prior['q']},
-              {'role': 'assistant', 'content': prior['content']},
-            ],
-          ],
+          history: historyBefore(index),
         ),
         if (course != null)
           Align(
@@ -462,12 +468,7 @@ class _StudyState extends State<StudyScreen> {
           child: TextButton.icon(
             icon: const Icon(Icons.play_arrow_outlined),
             label: const Text('Continue answer'),
-            onPressed: busy
-                ? null
-                : () {
-                    input.text = 'Continue where you left off.';
-                    ask('ask');
-                  },
+            onPressed: busy ? null : () => ask('continue'),
           ),
         ),
       if (reply != null)
@@ -766,6 +767,7 @@ class _StudyState extends State<StudyScreen> {
     body: SafeArea(
       child: StudyDesk(
         course: course,
+        pageIndex: tab,
         key: ValueKey((course, lessonId)),
         child: Center(
           child: ConstrainedBox(

@@ -165,7 +165,7 @@ class _PracticeState extends State<PracticeScreen> {
         body: SafeArea(
           child: StudyDesk(
             course: widget.course,
-            questionIndex: i,
+            pageIndex: i,
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 850),

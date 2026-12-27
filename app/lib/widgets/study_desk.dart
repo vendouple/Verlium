@@ -10,8 +10,8 @@ import 'rich_content.dart';
 class StudyDesk extends StatefulWidget {
   final Widget child;
   final String? course;
-  final int? questionIndex;
-  const StudyDesk({required this.child, this.course, this.questionIndex, super.key});
+  final int? pageIndex;
+  const StudyDesk({required this.child, this.course, this.pageIndex, super.key});
   @override
   State<StudyDesk> createState() => _Desk();
 }
@@ -36,7 +36,7 @@ class _Discussion extends ChangeNotifier {
           'title': turns.first['content'],
           'quote': quote,
           'turns': turns,
-          'passage': passage.characters.take(23000).toString(),
+          'passage': TutorReply.excerpt(passage, 23000),
         },
         id: id,
         parent: owner,
@@ -47,25 +47,29 @@ class _Discussion extends ChangeNotifier {
     }
   }
 
-  Future<void> ask(String prompt) async {
+  Future<void> ask(String prompt, {bool continuing = false}) async {
     if (busy || prompt.trim().isEmpty) return;
     busy = true;
     error = '';
-    draft = '';
-    turns.add({'role': 'user', 'content': prompt.trim()});
+    final history = [...contextTurns, ...turns];
+    if (!continuing) {
+      draft = '';
+      turns.add({'role': 'user', 'content': prompt.trim()});
+    }
     notifyListeners();
     try {
-      final history = [...contextTurns, ...turns.take(turns.length - 1)];
+      final selected = TutorReply.excerpt(quote, 16000);
+      final background = TutorReply.excerpt(passage, 31800 - selected.runes.length);
       final request = reply = TutorReply();
       final result = await request.send(
         {
-          'mode': 'ask',
+          'mode': continuing ? 'continue' : 'ask',
           'course': course,
           'question': prompt.trim(),
-          'history': history.reversed.take(96).toList().reversed.toList(),
+          'history': TutorReply.history(history),
           'focus':
               'This is a separate follow-up to the following passage. Answer the current question in context.\n'
-              '${passage.characters.take(23000)}\nSelected part: ${quote.characters.take(4000)}',
+              '$background\nSelected part: $selected',
         },
         (text) {
           partial = text;
@@ -74,15 +78,16 @@ class _Discussion extends ChangeNotifier {
       );
       if (closed) return;
       if (result['content'].toString().isEmpty) {
-        draft = turns.removeLast()['content'];
+        if (!continuing) draft = turns.removeLast()['content'];
       } else {
-        turns.add({'role': 'assistant', 'content': result['content'], 'truncated': result['truncated']});
+        final prefix = continuing ? turns.removeLast()['content'] : '';
+        turns.add({'role': 'assistant', 'content': '$prefix${result['content']}', 'truncated': result['truncated']});
         await persist();
       }
       if (request.error != null) error = request.error!;
     } catch (e) {
       error = e.toString();
-      draft = turns.removeLast()['content'];
+      if (!continuing) draft = turns.removeLast()['content'];
     } finally {
       partial = '';
       reply = null;
@@ -142,8 +147,8 @@ class _Desk extends State<StudyDesk> {
   @override
   void didUpdateWidget(StudyDesk oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Keep each draft, but never carry the previous question's pane or scroll anchor to a new one.
-    if (oldWidget.questionIndex != widget.questionIndex) _clearPane();
+    // Keep each draft, but leave the pane and scroll anchor on the original question or tab.
+    if (oldWidget.pageIndex != widget.pageIndex) _clearPane();
   }
 
   @override
@@ -236,7 +241,7 @@ class _Desk extends State<StudyDesk> {
 
 class StudyPassage extends StatefulWidget {
   final String id, text, background;
-  final List<Json> history;
+  final Iterable<Json> history;
   final bool enabled;
   const StudyPassage(
     this.id,
@@ -405,7 +410,10 @@ class _PaneState extends State<_Pane> {
                 if (t.partial.isNotEmpty) SelectionArea(child: RichContent(data: t.partial)),
                 if (t.turns.lastOrNull?['truncated'] == true && !t.busy)
                   TextButton(
-                    onPressed: () => t.ask('Continue where you left off.'),
+                    onPressed: () {
+                      t.draft = input.text;
+                      t.ask('Continue where you left off.', continuing: true);
+                    },
                     child: const Text('Continue answer'),
                   ),
                 if (t.busy) const LinearProgressIndicator(),

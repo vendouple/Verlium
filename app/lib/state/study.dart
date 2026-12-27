@@ -146,17 +146,51 @@ class Study {
 class TutorReply {
   final _abort = Completer<void>();
   final _content = StringBuffer();
+  StreamIterator<ChatEvent>? _events;
   String? error;
   bool get stopped => _abort.isCompleted;
   void stop() {
     if (!stopped) _abort.complete();
+    _cancelEvents();
+  }
+
+  void _cancelEvents() {
+    final events = _events;
+    _events = null;
+    // The terminal event is authoritative. A slow socket close must not
+    // delay displaying the answer, restoring the composer or saving the lesson.
+    events?.cancel().ignore();
+  }
+
+  /// Stay within the tutor API's 96 turns, retaining the opening example.
+  /// Very long answers keep both their introduction and the point to resume.
+  static List<Json> history(Iterable<Json> messages) {
+    final turns = messages.toList();
+    if (turns.length > 96) turns.removeRange(2, turns.length - 94);
+    return [
+      for (final turn in turns) {'role': turn['role'], 'content': excerpt(turn['content'], 100000)},
+    ];
+  }
+
+  // FastAPI limits Unicode code points. Avoid splitting UTF-16 surrogate pairs.
+  static String excerpt(String content, int maxChars) {
+    if (content.length <= maxChars) return content;
+    final points = content.runes;
+    final length = points.length;
+    if (length <= maxChars) return content;
+    const separator = '\n…\n';
+    final prefix = maxChars ~/ 3;
+    final head = String.fromCharCodes(points.take(prefix));
+    final tail = String.fromCharCodes(points.skip(length - (maxChars - prefix - separator.length)));
+    return '$head$separator$tail';
   }
 
   Future<Json> read(Stream<ChatEvent> events, void Function(String) update) async {
     final clock = Stopwatch()..start();
+    final iterator = _events = StreamIterator(events);
     try {
-      await for (final event in events) {
-        if (stopped) break;
+      while (!stopped && await iterator.moveNext()) {
+        final event = iterator.current;
         if (event.type == 'error') throw ApiException(502, event.data['message'] ?? 'Unable to answer.');
         if (event.type == 'delta') {
           _content.write(event.data['text']);
@@ -172,6 +206,8 @@ class TutorReply {
       if (!stopped) error = 'The answer was interrupted.';
     } catch (e) {
       if (!stopped) error = e.toString();
+    } finally {
+      _cancelEvents();
     }
     return {'content': _content.toString(), 'truncated': true};
   }
