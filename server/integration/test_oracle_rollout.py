@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 import oracledb
+import pymupdf
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
@@ -59,12 +60,13 @@ async def test_oracle_rollout(monkeypatch, tmp_path):
             assert (await client.get("/api/study/lessons")).status_code == 401
             client.headers.update({"Authorization": f"Bearer {settings.api_token}", "X-Verlium-App": "3.0.0"})
 
-            async def api(method, path, status=200, **kwargs):
+            async def api(method, path, status=200, *, raw=False, **kwargs):
                 response = await client.request(method, "/api" + path, **kwargs)
                 assert response.status_code == status, f"{method} {path}: {response.text[:1000]}"
-                return response.json()
+                return response if raw else response.json()
 
             await check_notebook(api)
+            await check_pdf(api)
             await check_reminders(api)
             await check_calendars(api, monkeypatch)
     finally:
@@ -173,6 +175,38 @@ async def check_notebook(api):
     await api("DELETE", f"/study/records/{aside}")
     await api("POST", "/study/records", status=409, json=discussion)
     assert not await records("subchat") and len(await records("subchat", copy)) == 1
+
+
+async def check_pdf(api):
+    with pymupdf.open() as doc:
+        doc.new_page()
+        page = doc.new_page(width=300, height=450)
+        page.set_rotation(90)
+        original = doc.tobytes()
+    source = await api("POST", "/notebooks/legacy/sources/upload",
+                       files={"file": ("map.pdf", original, "application/pdf")})
+    sid = source["id"]
+    path = f"/study/pdf/{sid}"
+    before = await api("GET", path + "?page=2", raw=True)
+    assert before.headers["x-page-count"] == "2" and before.headers["cache-control"] == "no-store"
+    assert before.headers["content-type"] == "image/png" and before.content.startswith(b"\x89PNG")
+    mark = dict(id=db.new_id(), kind="annotation", notebook_id="legacy", parent_id=sid,
+                payload={"title": "Map", "page": 2, "rect": [.18, .30, .68, .38], "content": "Moraine"})
+    for _ in range(2):
+        await api("POST", "/study/records", json=mark)
+    after = await api("GET", path + "?page=2", raw=True)
+    assert before.content != after.content
+    await api("GET", path + "?page=3", status=422)
+    exported = await api("GET", path, raw=True)
+    assert exported.headers["content-type"] == "application/pdf"
+    with pymupdf.open(stream=exported.content, filetype="pdf") as copy:
+        assert copy[0].first_annot is None
+        page = copy[1]
+        highlight, = page.annots()
+        assert highlight.info["content"] == "Moraine"
+    assert (await api("GET", f"/sources/{sid}/file", raw=True)).content == original
+    await api("DELETE", "/study/records/" + mark["id"])
+    assert (await api("GET", path + "?page=2", raw=True)).content == before.content
 
 
 async def check_reminders(api):

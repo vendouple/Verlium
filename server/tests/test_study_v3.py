@@ -171,11 +171,16 @@ async def test_repeated_length_limit_is_bounded():
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-def test_pdf_annotations_are_portable_and_non_destructive(rotation):
+@pytest.mark.parametrize("cropped", [False, True])
+def test_pdf_annotations_are_portable_and_non_destructive(rotation, cropped):
     with pymupdf.open() as original:
-        original.new_page(width=300, height=450).set_rotation(rotation)
+        page = original.new_page(width=300, height=450)
+        if cropped:
+            page.set_cropbox(pymupdf.Rect(25, 35, 220, 380))
+        page.set_rotation(rotation)
         data = original.tobytes()
-    marks = [{"page": 1, "rect": [.1, .2, .5, .3], "content": "Check the diagram"},
+    # Same normalized drag as the Flutter Library interaction test.
+    marks = [{"page": 1, "rect": [.18, .30, .68, .38], "content": "Check the diagram"},
              {"page": 1, "rect": [-1, 0, 1, 0], "content": "bad region"}]
     preview, count = export.annotated_pdf(data, marks, 1)
     assert count == 1 and preview.startswith(b"\x89PNG")
@@ -184,8 +189,14 @@ def test_pdf_annotations_are_portable_and_non_destructive(rotation):
         page = doc[0]
         highlights = list(page.annots())
         assert len(highlights) == 1 and highlights[0].info["content"] == "Check the diagram"
-        mapped = highlights[0].rect * page.rotation_matrix
-        assert mapped.contains(pymupdf.Point(.3*page.rect.width, .25*page.rect.height))
+        # A highlight is stored as a quadrilateral. Its rendered bounding box
+        # can include extra space around the text, especially on rotated pages.
+        vertices = [pymupdf.Point(v) * page.rotation_matrix for v in highlights[0].vertices]
+        assert len(vertices) == 4
+        for x in (.18, .68):
+            for y in (.30, .38):
+                assert any((v.x / page.rect.width, v.y / page.rect.height) == pytest.approx((x, y), abs=1e-5)
+                           for v in vertices)
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         assert doc[0].first_annot is None
 
