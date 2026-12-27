@@ -264,14 +264,14 @@ async def tutor_events(cfg, model, messages, references):
                     parts.append(chunk)
                     yield sse("delta", {"text": chunk})
             segment = "".join(parts[start:])
+            if not segment.strip():
+                yield sse("error", {"message": "The model returned an empty answer. Try again."})
+                return
             limited = stats.get("finish_reason") == "length"
-            if not limited or not segment.strip() or turn == 2:
+            if not limited or turn == 2:
                 break
             messages = [*messages, {"role": "assistant", "content": segment},
                         {"role": "user", "content": conversation.RESUME}]
-        if not "".join(parts).strip():
-            yield sse("error", {"message": "The model returned an empty answer. Try again."})
-            return
         yield sse("done", {"sources": references, "model": model, "truncated": limited})
     except Exception as e:
         message = str(e)[:400] if isinstance(e, providers.ProviderError) else "The model connection was interrupted."

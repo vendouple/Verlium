@@ -252,6 +252,7 @@ class OpenAICompat:
         `finish_reason`, so callers can see what an answer cost and whether it was cut off."""
         splitter = ThinkSplitter()
         calls: dict[int, dict[str, str]] = {}
+        complete = False
         async with self._client() as c:
             async with c.stream("POST", f"{self.base}/chat/completions", headers=self._headers(),
                                 json=self._chat_body(model, messages, params, True)) as r:
@@ -263,16 +264,23 @@ class OpenAICompat:
                         continue
                     payload = line[5:].strip()
                     if payload == "[DONE]":
+                        complete = True
                         break
                     try:
                         evt = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
+                    if evt.get("error"):
+                        raise ProviderError("The model reported an error while streaming the answer.")
                     if stats is not None and evt.get("usage"):
                         stats["usage"] = evt["usage"]
                     for ch in evt.get("choices") or []:
-                        if stats is not None and ch.get("finish_reason"):
-                            stats["finish_reason"] = ch["finish_reason"]
+                        if ch.get("error") or ch.get("finish_reason") == "error":
+                            raise ProviderError("The model reported an error while streaming the answer.")
+                        if ch.get("finish_reason"):
+                            complete = True
+                            if stats is not None:
+                                stats["finish_reason"] = ch["finish_reason"]
                         delta = ch.get("delta") or {}
                         reasoning = delta.get("reasoning_content") or delta.get("reasoning")
                         if isinstance(reasoning, str) and reasoning:
@@ -288,6 +296,10 @@ class OpenAICompat:
                             c["arguments"] += fn.get("arguments") or ""
         for part in splitter.flush():
             yield part
+        # Some gateways send only the finish reason, others only [DONE]. A
+        # bare EOF can leave both a partial answer and incomplete tool arguments.
+        if not complete:
+            raise ProviderError("The model connection ended before the answer was complete.")
         if calls:
             yield "tool_calls", [calls[i] for i in sorted(calls)]  # type: ignore[misc]
 
