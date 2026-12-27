@@ -37,6 +37,7 @@ class Study {
     int? percent,
     String? feedback,
   }) async {
+    final scope = prefix;
     final prefs = await SharedPreferences.getInstance();
     final id = const Uuid().v4();
     final row = {
@@ -55,46 +56,84 @@ class Study {
         'at': DateTime.now().toUtc().toIso8601String(),
       },
     };
-    await prefs.setString(key('out:$id'), jsonEncode(row));
-    final cache = key('attempts');
-    final existing = List<Json>.from(jsonDecode(prefs.getString(cache) ?? '[]'));
-    existing.insert(0, row);
+    await prefs.setString('${scope}out:$id', jsonEncode(row));
+    final cache = '${scope}attempts';
+    final existing = _cached(prefs, cache)..insert(0, row);
     await prefs.setString(cache, jsonEncode(existing));
-    await flush();
+    if (scope == prefix) await flush();
   }
 
-  static Future<void>? _active;
-  static Future<void> flush() => _active ??= _send().whenComplete(() => _active = null);
-  static Future<void> _send() async {
+  static List<Json> _cached(SharedPreferences prefs, String key) =>
+      List<Json>.from(jsonDecode(prefs.getString(key) ?? '[]'));
+
+  static final _active = <String, Future<void>>{};
+  static Future<void> flush() {
     final scope = prefix;
-    final prefs = await SharedPreferences.getInstance();
-    for (final k in prefs.getKeys().where((k) => k.startsWith('${scope}out:'))) {
-      if (scope != prefix) return;
-      try {
-        final raw = prefs.getString(k);
-        if (raw == null) continue;
-        await Api.I.post('/study/records', jsonDecode(raw)).timeout(const Duration(seconds: 10));
-        await prefs.remove(k);
-      } on ApiException catch (e) {
-        if (e.status == 404 || e.status == 409 || e.status == 422) continue;
-        return;
-      } catch (_) {
-        return;
+    return _active[scope] ??= _send(scope);
+  }
+
+  static Future<void> _send(String scope) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final tried = <String>{};
+      // A new review can be queued while a previous POST is awaiting its response.
+      // Recheck the queue, but don't spin on a trashed notebook or an older server.
+      while (scope == prefix) {
+        final batch = prefs
+            .getKeys()
+            .where((k) => k.startsWith('${scope}out:') && !tried.contains(k))
+            .toList();
+        if (batch.isEmpty) return;
+        for (final k in batch) {
+          if (scope != prefix) return;
+          tried.add(k);
+          final raw = prefs.getString(k);
+          if (raw == null) continue;
+          try {
+            await Api.I.post('/study/records', jsonDecode(raw)).timeout(const Duration(seconds: 10));
+          } on ApiException catch (e) {
+            if (e.status == 404 || e.status == 422) continue;
+            if (e.status != 409) return;
+            // A deleted id cannot be replayed. Drop its offline copy as well.
+            final cache = '${scope}attempts';
+            final id = k.substring('${scope}out:'.length);
+            final kept = _cached(prefs, cache)..removeWhere((row) => row['id'] == id);
+            await prefs.setString(cache, jsonEncode(kept));
+          } catch (_) {
+            return;
+          }
+          await prefs.remove(k);
+        }
       }
+    } finally {
+      _active.remove(scope);
     }
   }
 
   static Future<List<Json>> attempts() async {
+    final scope = prefix;
     final prefs = await SharedPreferences.getInstance();
-    final cache = key('attempts');
-    var list = List<Json>.from(jsonDecode(prefs.getString(cache) ?? '[]'));
+    if (scope != prefix) return [];
+    await flush();
+    if (scope != prefix) return [];
+    final cache = '${scope}attempts';
+    final before = prefs.getString(cache);
     try {
-      await flush();
-      list = await fetch('attempt').timeout(const Duration(seconds: 8));
-      await prefs.setString(cache, jsonEncode(list));
+      final remote = await fetch('attempt').timeout(const Duration(seconds: 8));
+      if (scope != prefix) return [];
+      if (before != prefs.getString(cache)) {
+        // A concurrent log() may already have been acknowledged and left the queue.
+        final known = {
+          for (final row in jsonDecode(before ?? '[]')) row['id'],
+          for (final row in remote) row['id'],
+        };
+        remote.addAll(_cached(prefs, cache).where((row) => !known.contains(row['id'])));
+      }
+      await prefs.setString(cache, jsonEncode(remote));
     } catch (_) {}
-    final byId = {for (final row in list) row['id']: row};
-    for (final k in prefs.getKeys().where((k) => k.startsWith(key('out:')))) {
+    if (scope != prefix) return [];
+    final byId = {for (final row in _cached(prefs, cache)) row['id']: row};
+    for (final k in prefs.getKeys().where((k) => k.startsWith('${scope}out:'))) {
       final row = jsonDecode(prefs.getString(k)!) as Json;
       byId[row['id']] = row;
     }

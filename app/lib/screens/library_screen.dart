@@ -209,6 +209,7 @@ class _LibraryState extends State<LibraryPanel> {
     if (title == 'Trash') {
       await run('Restore', () async {
         await Api.I.post('/study/restore/${r['id']}');
+        await Study.flush();
         await widget.planner.load();
         message = 'Notebook restored.';
       });

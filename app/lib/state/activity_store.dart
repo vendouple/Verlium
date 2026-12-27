@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../api/api.dart';
+import 'study.dart';
 
 class ActivityJob {
   final String id, kind, label, status;
@@ -52,6 +53,7 @@ class ActivityStore extends ChangeNotifier {
 
   int _seq = 0, _local = -1;
   bool _primed = false, _panelOpen = false;
+  String? _replayedFor;
   Timer? _timer;
 
   bool get busy => jobs.any((j) => j.status == 'running');
@@ -99,12 +101,17 @@ class ActivityStore extends ChangeNotifier {
       return;
     }
     try {
+      final server = Api.I.baseUrl;
       final r = await Api.I.get('/activity', {'since': '$_seq'}) as Map<String, dynamic>;
       // Server restarted: its sequence starts over, so start over too.
       if ((r['seq'] as num) < _seq) _seq = 0;
       if (!serverOk) _addLocal('success', 'Server connection restored');
-      serverOk = true;
       final db = r['db_ok'] != false;
+      if (db && server == Api.I.baseUrl && (!serverOk || !dbOk || _replayedFor != server)) {
+        _replayedFor = server;
+        unawaited(Study.flush());
+      }
+      serverOk = true;
       if (dbOk && !db) _addLocal('error', 'Server can’t reach the database');
       if (!dbOk && db) _addLocal('success', 'Database connection restored');
       dbOk = db;
