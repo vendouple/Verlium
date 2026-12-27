@@ -18,7 +18,7 @@ void main() async {
   runApp(MaterialApp(navigatorKey: navigator, theme: buildTheme(Brightness.light), home: const Scaffold()));
   await WidgetsBinding.instance.endOfFrame;
   try {
-    await verify(navigator.currentState!).timeout(const Duration(seconds: 90));
+    await verify(navigator.currentState!).timeout(const Duration(seconds: 120));
     debugPrint('VERLIUM_CHECK passed');
   } catch (e) {
     debugPrint('VERLIUM_CHECK failed: $e');
@@ -28,7 +28,7 @@ void main() async {
 Future<void> verify(NavigatorState navigator) async {
   final planner = PlannerStore()..items = [PlannerItem(title: 'Example')];
   final completed = Completer<void>();
-  final expected = ['first', 'second', ''];
+  final expected = ['first', 'second', 'image', ''];
   var index = 0;
   void fail(String reason) {
     if (!completed.isCompleted) completed.completeError(StateError(reason));
@@ -39,7 +39,23 @@ Future<void> verify(NavigatorState navigator) async {
     alert: fail,
     capture: (text, filename, bytes) async {
       if (index >= expected.length || text != expected[index]) return fail('Out-of-order intent');
-      final closed = showCaptureDialog(navigator.overlay!.context, planner, initial: text);
+      if (text == 'image') {
+        if (filename != 'shared.png' ||
+            bytes == null ||
+            bytes.length != const int.fromEnvironment('SHARE_BYTES') ||
+            !listEquals(bytes.take(8).toList(), [137, 80, 78, 71, 13, 10, 26, 10])) {
+          return fail('The granted image was not delivered intact');
+        }
+      } else if (bytes != null || filename != null) {
+        return fail('Unexpected attachment');
+      }
+      final closed = showCaptureDialog(
+        navigator.overlay!.context,
+        planner,
+        initial: text,
+        filename: filename,
+        bytes: bytes,
+      );
       await WidgetsBinding.instance.endOfFrame;
       debugPrint('VERLIUM_CHECK opened ${index + 1}');
       await closed;
