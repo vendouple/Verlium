@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+import '../api/api.dart';
 import '../api/models.dart';
 import '../state/planner_store.dart';
 import '../theme.dart';
@@ -743,7 +744,8 @@ Future<void> showFeedsDialog(BuildContext context, PlannerStore store) async {
   store.loadFeeds().catchError((e) {
     if (context.mounted) toast(context, e.toString());
   });
-  final name = TextEditingController(), url = TextEditingController();
+  final form = GlobalKey<FormState>();
+  var name = '', url = '';
   String? course;
   var kind = 'event';
   var busy = false;
@@ -799,66 +801,77 @@ Future<void> showFeedsDialog(BuildContext context, PlannerStore store) async {
               ]),
             ),
           const Divider(height: 32),
-          Text('Add a link', style: vText(15, 20, weight: FontWeight.w600, color: v.textTitle)),
-          const SizedBox(height: 12),
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Lexue deadlines')),
-          const SizedBox(height: 12),
-          TextField(controller: url, decoration: const InputDecoration(labelText: 'Link', hintText: 'https://… or webcal://…')),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(
-              child: DropdownButtonFormField<String?>(
-                initialValue: course,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Course'),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('No course')),
-                  for (final nb in store.courses)
-                    DropdownMenuItem(value: nb.id, child: Text(nb.title, overflow: TextOverflow.ellipsis)),
-                ],
-                onChanged: (id) => setState(() => course = id),
+          if (!Api.I.canSendSchoolCredentials)
+            const Text('Use HTTPS to add a calendar link.')
+          else ...[
+            Text('Add a link', style: vText(15, 20, weight: FontWeight.w600, color: v.textTitle)),
+            const SizedBox(height: 12),
+            Form(
+              key: form,
+              child: Column(children: [
+                TextFormField(onChanged: (v) => name = v, enabled: !busy,
+                    decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Lexue deadlines')),
+                const SizedBox(height: 12),
+                TextFormField(onChanged: (v) => url = v, enabled: !busy, autocorrect: false, enableSuggestions: false,
+                    decoration: const InputDecoration(labelText: 'Link', hintText: 'https://… or webcal://…')),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<String?>(
+                  initialValue: course,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Course'),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('No course')),
+                    for (final nb in store.courses)
+                      DropdownMenuItem(value: nb.id, child: Text(nb.title, overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (id) => setState(() => course = id),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: kind,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Events are'),
+                  items: [
+                    for (final k in plannerKinds) DropdownMenuItem(value: k, child: Text(kindStyle(k).label)),
+                  ],
+                  onChanged: (k) => setState(() => kind = k ?? 'event'),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (url.trim().isEmpty) return;
+                        setState(() => busy = true);
+                        try {
+                          final r = await store.addFeed(
+                              name.trim().isEmpty ? 'Calendar' : name.trim(), url.trim(),
+                              notebookId: course, kind: kind);
+                          name = url = '';
+                          form.currentState?.reset();
+                          if (c.mounted) toast(c, r['error']?.toString() ?? 'Added ${r['added'] ?? 0} events');
+                        } catch (e) {
+                          if (c.mounted) toast(c, e.toString());
+                        }
+                        if (c.mounted) setState(() => busy = false);
+                      },
+                icon: busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.add, size: 18),
+                label: const Text('Add link'),
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: kind,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Events are'),
-                items: [
-                  for (final k in plannerKinds) DropdownMenuItem(value: k, child: Text(kindStyle(k).label)),
-                ],
-                onChanged: (k) => setState(() => kind = k ?? 'event'),
-              ),
-            ),
-          ]),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      if (url.text.trim().isEmpty) return;
-                      setState(() => busy = true);
-                      try {
-                        final r = await store.addFeed(
-                            name.text.trim().isEmpty ? 'Calendar' : name.text.trim(), url.text.trim(),
-                            notebookId: course, kind: kind);
-                        name.clear();
-                        url.clear();
-                        if (c.mounted) toast(c, r['error']?.toString() ?? 'Added ${r['added'] ?? 0} events');
-                      } catch (e) {
-                        if (c.mounted) toast(c, e.toString());
-                      }
-                      setState(() => busy = false);
-                    },
-              icon: busy
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.add, size: 18),
-              label: const Text('Add link'),
-            ),
-          ),
+          ],
         ]);
       }),
     ),

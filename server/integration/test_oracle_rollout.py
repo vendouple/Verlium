@@ -10,9 +10,10 @@ from pathlib import Path
 import httpx
 import oracledb
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
-from verlium import db, ingest, migrate, rag, worker
+from verlium import db, ingest, migrate, rag, security, worker
 from verlium.config import get_settings
 from verlium.main import app
 from verlium.routers import study
@@ -28,6 +29,8 @@ def upgrade():
             pytest.fail("Use an empty disposable VERLIUM_CI schema in FREEPDB1")
         migrate.run(conn, statements[:first_new])
         cur.execute("INSERT INTO notebooks (id, title) VALUES ('legacy', 'Existing notebook')")
+        cur.execute("""INSERT INTO calendar_feeds (id, name, url, last_error)
+                       VALUES ('old-feed','Legacy','https://calendar.test/old-token','Failed at /old-token')""")
         conn.commit()
         migrate.run(conn, statements)
         migrate.run(conn, statements)
@@ -44,7 +47,8 @@ async def test_oracle_rollout(monkeypatch, tmp_path):
     assert db._pool is None
     for key, value in dict(db_dsn=f"127.0.0.1:{port}/FREEPDB1", db_user="VERLIUM_CI",
                            db_password=os.environ["VERLIUM_TEST_ORACLE_PASSWORD"], db_wallet_dir="",
-                           data_dir=tmp_path, ntfy_url="", api_token=secrets.token_urlsafe()).items():
+                           data_dir=tmp_path, ntfy_url="", api_token=secrets.token_urlsafe(),
+                           secret_key=Fernet.generate_key().decode()).items():
         monkeypatch.setattr(settings, key, value)
     upgrade()
     await db.open_pool()
@@ -62,6 +66,7 @@ async def test_oracle_rollout(monkeypatch, tmp_path):
 
             await check_notebook(api)
             await check_reminders(api)
+            await check_calendars(api, monkeypatch)
     finally:
         await db.close_pool()
 
@@ -176,3 +181,30 @@ async def check_reminders(api):
     assert [r["id"] for r in await api("GET", "/planner/reminders")] == [item["id"]]
     await api("POST", f"/planner/items/{item['id']}/reminded")
     assert not await api("GET", "/planner/reminders")
+
+
+async def check_calendars(api, monkeypatch):
+    requests = []
+
+    def calendar(request):
+        requests.append(str(request.url))
+        return httpx.Response(200, text="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+
+    # The ASGI client was created earlier. All downstream HTTP stays in memory.
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(calendar), **kw))
+    path = "/planner/feeds"
+    old, = await api("GET", path, headers={"X-Verlium-App": "2.1.0"})
+    assert "old-token" not in str(old) and old["name"] == "Legacy"
+    assert (await api("POST", path + "/old-feed/sync"))["events"] == 0
+    link = "https://calendar.test/private.ics?access=new-token"
+    saved = await api("POST", path, json={"name": "Seminars", "url": link})
+    assert saved["sync"]["events"] == 0 and "new-token" not in str(saved)
+    assert requests == ["https://calendar.test/old-token", link]
+    assert "token" not in str(await api("GET", path))
+    row = await db.fetch_one("SELECT url,auth_enc FROM calendar_feeds WHERE id=:i", {"i": saved["id"]})
+    assert "new-token" not in str(row) and security.decrypt(row["auth_enc"]) == link
+    for fid in ("old-feed", saved["id"]):
+        await api("DELETE", f"{path}/{fid}")
+        row = await db.fetch_one("SELECT url,auth_enc,last_error FROM calendar_feeds WHERE id=:i", {"i": fid})
+        assert "token" not in str(row) and row["auth_enc"] is None and row["last_error"] is None

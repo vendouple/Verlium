@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from .. import db, planner
+from .. import db, planner, security
 from ..providers import ProviderError
 
 router = APIRouter(prefix="/planner", tags=["planner"])
@@ -268,6 +268,9 @@ async def plan(item_id: str, body: NowIn):
 
 def _feed_out(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
+    # HTTP errors stored by 2.x sometimes included the entire subscription URL.
+    if out.get("last_error") and not out["last_error"].startswith("Calendar sync failed. Check access"):
+        out["last_error"] = "Calendar sync failed. Check access and the connection settings."
     out["last_synced"] = planner.fmt_when(row.get("last_synced"), False)
     return out
 
@@ -287,9 +290,15 @@ async def add_feed(body: FeedIn):
     if body.kind not in planner.KINDS:
         raise HTTPException(400, f"kind must be one of: {', '.join(planner.KINDS)}")
     feed_id = db.new_id()
-    await db.execute("INSERT INTO calendar_feeds (id, name, url, notebook_id, kind) VALUES (:id, :n, :u, :nb, :k)",
-                     {"id": feed_id, "n": (body.name.strip() or "Calendar")[:500], "u": url,
-                      "nb": body.notebook_id, "k": body.kind})
+    # Both path components and query parameters can grant access to a private calendar.
+    try:
+        secret = security.encrypt(url)
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(503, "Configure VERLIUM_SECRET_KEY before saving a calendar link.") from e
+    await db.execute("INSERT INTO calendar_feeds (id, name, url, notebook_id, kind, auth_enc) "
+                     "VALUES (:id, :n, :u, :nb, :k, :auth)",
+                     {"id": feed_id, "n": (body.name.strip() or "Calendar")[:500], "u": planner.PRIVATE_CALENDAR,
+                      "nb": body.notebook_id, "k": body.kind, "auth": secret})
     result: dict[str, Any] = {}
     try:
         result = await planner.sync_feed(feed_id)
@@ -309,7 +318,8 @@ async def sync(feed_id: str):
 
 @router.delete("/feeds/{feed_id}")
 async def delete_feed(feed_id: str, keep_items: bool = False):
-    await db.execute("UPDATE calendar_feeds SET deleted = 1, auth_enc=NULL WHERE id = :id", {"id": feed_id})
+    await db.execute("UPDATE calendar_feeds SET deleted=1, auth_enc=NULL, url='removed', last_error=NULL WHERE id=:id",
+                     {"id": feed_id})
     if not keep_items:
         await db.execute("UPDATE planner_items SET deleted = 1 WHERE feed_id = :id", {"id": feed_id})
     return {"ok": True}

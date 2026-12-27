@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from . import db, security
+from . import security
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -48,8 +48,7 @@ def yanhe_events(data: dict, day: str) -> list[dict]:
 
 async def read(feed, start, end):
     from .planner import parse_ics
-    row = await db.fetch_one("SELECT auth_enc FROM calendar_feeds WHERE id=:id", {"id": feed["id"]})
-    creds = json.loads(security.decrypt(row["auth_enc"]))
+    creds = json.loads(security.decrypt(feed["auth_enc"]))
     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
         events = []
         if feed["url"] == "school:yanhe":

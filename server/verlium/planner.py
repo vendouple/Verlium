@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import db
+from . import db, security
 from .providers import ConfigError, RoleConfig, get_role, require_role
 
 log = logging.getLogger("verlium.planner")
@@ -27,7 +27,8 @@ log = logging.getLogger("verlium.planner")
 KINDS = ("task", "assignment", "exam", "event", "class", "holiday", "term")
 ITEM_COLS = ("id, notebook_id, parent_id, kind, title, notes, due_at, end_at, all_day, status, done_at, priority, "
              "effort_min, weight, origin, feed_id, remind_at, reminded_at, created_at, updated_at")
-FEED_COLS = "id, name, url, notebook_id, kind, last_synced, last_error, item_count, created_at"
+FEED_COLS = "id, name, notebook_id, kind, last_synced, last_error, item_count, created_at"
+PRIVATE_CALENDAR = "calendar:ics"
 MAX_CAPTURE_CHARS = 60_000
 FEED_PAST_DAYS = 30
 FEED_FUTURE_DAYS = 365
@@ -351,7 +352,7 @@ def parse_ics(data: bytes, start: datetime, end: datetime) -> list[dict[str, Any
 
 
 async def sync_feed(feed_id: str) -> dict[str, Any]:
-    feed = await db.fetch_one(f"SELECT {FEED_COLS} FROM calendar_feeds WHERE id = :id AND deleted = 0",
+    feed = await db.fetch_one(f"SELECT {FEED_COLS}, url, auth_enc FROM calendar_feeds WHERE id = :id AND deleted = 0",
                               {"id": feed_id})
     if not feed:
         raise ValueError("Calendar feed not found")
@@ -362,9 +363,11 @@ async def sync_feed(feed_id: str) -> dict[str, Any]:
             from . import school
             events, start, end = await school.read(feed, start, end)
         else:
+            # 2.x saved raw calendar URLs. Continue to read those after an upgrade.
+            url = security.decrypt(feed["auth_enc"]) if feed["url"] == PRIVATE_CALENDAR else feed["url"]
             async with httpx.AsyncClient(timeout=30, follow_redirects=True,
                                          headers={"User-Agent": "Verlium calendar sync"}) as c:
-                r = await c.get(feed_url(feed["url"]))
+                r = await c.get(feed_url(url))
                 r.raise_for_status()
             events = await asyncio.to_thread(parse_ics, r.content, start, end)
     except Exception as e:

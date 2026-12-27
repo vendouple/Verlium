@@ -37,6 +37,13 @@ class Api {
 
   bool get configured => baseUrl.isNotEmpty && _token.isNotEmpty;
 
+  bool get canSendSchoolCredentials {
+    final url = Uri.tryParse(baseUrl);
+    if (url == null || url.host.isEmpty) return false;
+    return url.scheme == 'https' ||
+        (url.scheme == 'http' && const ['localhost', '127.0.0.1', '::1'].contains(url.host));
+  }
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     baseUrl = prefs.getString('server_url') ?? '';
@@ -81,6 +88,11 @@ class Api {
   void _guard(String method, String path) {
     final why = Compat.I.blocked(method, path);
     if (why != null) throw ApiException(426, why);
+    if (method == 'POST' &&
+        const {'/study/lexue', '/study/school', '/planner/feeds'}.contains(path) &&
+        !canSendSchoolCredentials) {
+      throw ApiException(400, 'Use HTTPS for school connections.');
+    }
   }
 
   Uri _u(String path, [Map<String, String>? q]) => Uri.parse('$baseUrl/api$path').replace(queryParameters: q);

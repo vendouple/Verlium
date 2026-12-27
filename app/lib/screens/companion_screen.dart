@@ -75,11 +75,7 @@ class _CompanionState extends State<CompanionScreen> {
   }
 
   Future<void> school(String service) async {
-    final url = Uri.tryParse(Api.I.baseUrl);
-    if (url == null ||
-        url.host.isEmpty ||
-        (url.scheme != 'https' &&
-            !(url.scheme == 'http' && ['localhost', '127.0.0.1', '::1'].contains(url.host)))) {
+    if (!Api.I.canSendSchoolCredentials) {
       toast(context, 'Use HTTPS for school connections.');
       return;
     }
