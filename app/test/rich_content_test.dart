@@ -5,12 +5,13 @@ import 'package:verlium/widgets/rich_content.dart';
 
 void main() {
   test('splits text, display math, charts, widgets; keeps ordinary code in markdown', () {
-    const msg = 'Intro \$x^2\$ here.\n\n\$\$\int_0^1 x\,dx\$\$\n\n```python\nprint(1)\n```\n'
+    const msg = 'Intro \$x^2\$ here.\n\n\$\$\\int_0^1 x\\,dx\$\$\n\n```python\nprint(1)\n```\n'
         '```chart\n{"type":"line","series":[{"fn":"x^2"}]}\n```\nMid\n```widget\n<h3>Hi</h3>\n```\nEnd';
     final s = splitSegments(msg);
     expect(s.map((e) => e.runtimeType.toString()).toList(),
         ['TextSeg', 'MathSeg', 'TextSeg', 'ChartSeg', 'TextSeg', 'WidgetSeg', 'TextSeg']);
     expect((s[2] as TextSeg).text, contains('```python'));
+    expect((s[1] as MathSeg).tex, r'\int_0^1 x\,dx');
   });
 
   test('unclosed visual fence while streaming is pending', () {

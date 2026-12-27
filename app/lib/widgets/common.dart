@@ -149,7 +149,7 @@ class PanelHeader extends StatelessWidget {
         height: 48,
         child: Row(children: [
           const SizedBox(width: 8),
-          if (leading != null) leading!,
+          ?leading,
           Expanded(
             child: Text(title,
                 maxLines: 1,
