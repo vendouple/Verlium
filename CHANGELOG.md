@@ -3,9 +3,11 @@
 ## 3.0.0
 
 - Chat and Study adapt to the current question across subjects. Open a separate discussion about a passage, resume conversations, compare replies, bookmark answers and export a chat.
+- Keep your reading position and unsent draft when switching discussion views. Continue a cut-off Study answer in place. Sent notebook discussions sync across devices.
 - Study adds reviews, a mistake history, topic progress, adaptive problem sets, worksheet imports and timed exams with partial credit and staged explanations.
 - Library adds search, source tags, linked notes, PDF highlights, offline copies, text backups, notebook Trash and usage estimates.
 - Planner adds recurring copies, snoozing, optional briefings and rescheduling. Desktop and Android add quick capture. School imports depend on authorized access.
+- New calendar links are encrypted on the server. School connections and calendar link setup require HTTPS for remote app servers.
 - The server needs a schema upgrade before using the new features. See the [3.0.0 handoff](docs/HANDOFF-3.0.0.md) for rollout steps and verification limits.
 
 ## 2.1.0

@@ -1,6 +1,6 @@
 # Verlium 3.0.0 handoff
 
-The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94ff0b1`. No production database migration, merge to main, release tag, installer publication or deployment was performed. Pushing dev alone does not trigger the main release workflow.
+The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94ff0b1`. The changes after `2f32e84` cover the handoff checks below. No production migration, merge to `main`, tag, publication or deployment was performed. A push to `dev` runs [Tests](https://github.com/vendouple/Verlium/actions/workflows/tests.yml?query=branch%3Adev) without running the release workflow.
 
 ## What to try first
 
@@ -10,18 +10,30 @@ The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94f
 4. Choose a course under **Library**. Try sources, PDF region highlights, exports, downloads and offline quizzes. Offline reviews queue for sync. **Export backup** saves a portable text snapshot. It omits original binary files, media, provider credentials and chat attachments. Import creates a separate notebook and queues indexing.
 5. **Library → Companion & school** contains optional briefing, rescheduling, quiet hours, source watching, school imports and device settings. Windows tray mode enables Ctrl+Alt+V. Android adds sharing, a widget and an optional quick capture notification.
 
-## Rollout and checks
+## What the automated checks cover
 
-- Back up the target Oracle schema and blob directory. First run `python -m verlium.migrate` from `server` in a staging environment with its own database. It adds `study_records`, `notebooks.trashed_at` and `calendar_feeds.auth_enc`. Upgrade the server before distributing the client. Keep the existing encryption key for saved credentials.
+| Area | Checks |
+| --- | --- |
+| Notebook Chat | Select a long passage across paragraphs with both sidebars open at 1,280 and 1,600 logical pixels. Expand, resize and close the discussion. Check the reading position, both drafts and the cursor. Test touch selection and Back at 390 pixels. Only sent exchanges sync. |
+| Study | Resume a 53-question lesson, retain the opening example and latest context, and continue an interrupted answer in place without sending the next draft. Exercise a simulated OpenAI-compatible stream with output limits, delayed cleanup and dropped connections. |
+| Practice and Review | Keep timed coaching locked until submission, retry failed grading and report saves, preserve question labels and replay offline attempts on reconnect. Pending reviews and notebook discussions are scoped to the server URL. |
+| Library | Restore linked notes, tags, lesson discussions, bookmarks and chat into a separate copy. Imported sources use extracted text. Trash hides notebook contents and pauses queued jobs until restoration. Content removed before a notebook was trashed stays removed. |
+| Oracle | Use a disposable Oracle Free database. Create a 2.1 schema with sample data, apply the upgrade twice, check health and authentication, make requests with 2.1 and 3.0 headers, and exercise indexing, backups, Trash, offline replay, calendars and reminders. |
+| Native apps | Build Windows and wait for a responsive window. Verify temporary signatures and manifests on ARM64 and ARMv7 release APKs. On an Android 14 emulator, run a debug test entry point with the real activity and capture dialog. Check cold and warm shares, Quick capture, notification access, widget data and sign-out cleanup. |
+
+## Before rollout
+
+- Back up the target Oracle schema and blob directory. First run `python -m verlium.migrate` from `server` in a staging environment with its own database. It adds `study_records`, `notebooks.trashed_at` and `calendar_feeds.auth_enc`. Upgrade the server before distributing the client. Preserve `VERLIUM_SECRET_KEY` for saved credentials and new calendar links.
 - Check `/health` and configure a chat model. Use a disposable notebook to test cross-device side chats, deletion and restoration, source indexing, offline replay, snapshot import and scheduled reminders. Verify an older client can still use the existing notebook endpoints. Earlier permanent deletions are outside the new Trash feature.
 - Confirm live tutor quality and provider behavior with short and long threads. Tests use simulated model replies. The research assistant uses two searches and source metadata. It does not read every full paper. Usage estimates cover up to 1,000 recent saved notebook answers where the provider returned counts.
-- Test authorized school accounts separately. Yanhe timetable sync and DingTalk CalDAV are experimental. Lexue supports calendar links and a one-time Moodle token import if web services are enabled. No live school credentials were tested. Keep TLS enabled and avoid logging query strings containing calendar or file access tokens.
-- Build and smoke-test Windows and Android on real devices before release. Check tray startup, capture, sharing, widget refresh and notification permissions. The Windows release build passed before the last UI changes. The Android activity and widget compiled against Android and Flutter libraries in isolation. No complete APK or signed installer was built.
-- The next useful UI check is a long selected passage in the existing notebook Chat with both sidebars expanded. The Study screen has automated scroll and draft coverage. Narrow notebook layouts can still replace the main column with the side discussion. Verify the reading position after switching back.
+- Test authorized school accounts separately. Yanhe timetable sync and DingTalk CalDAV are experimental. Lexue supports calendar links and a one-time Moodle token import if web services are enabled. School tests use synthetic credentials. Use HTTPS for the app server and private calendars. The app allows HTTP on loopback for development. Suppress query strings in reverse proxy logs as well as app logs.
+- Calendar URLs can contain private tokens in the path or query. New links are encrypted. Existing 2.x URLs remain readable in their original storage format. The feed list omits URLs and hides legacy error details. Removing a feed clears its saved link and credentials. Removing a feed in the app also removes its imported events.
+- Verify a release-signed upgrade on a physical Android phone, including a pinned widget, file sharing, permission prompts and notification taps. On a Windows desktop, check the installer, startup, close to tray, Ctrl+Alt+V, a conflicting shortcut and recovery after restarting Explorer. The development workflow publishes no installers.
 
 ## Local verification and code map
 
-- From `server`, run `python -m pytest -q`. The local suite passed 108 tests.
-- From `app`, run `flutter test` and `dart analyze lib test`. The local suite passed 104 tests. The optional saved-answer screenshot test needs `VERLIUM_RENDER` and was skipped.
+- From `server`, install `python -m pip install -e ".[dev]"` and run `python -m pytest -q`. The local suite passed 133 tests. Four PyMuPDF warnings concern the bounds of highlight annotations.
+- The separate `python -m pytest -q integration` rehearsal requires an empty, disposable `VERLIUM_CI` schema with Oracle Text access on local `FREEPDB1`. See the `oracle` job in [tests.yml](../.github/workflows/tests.yml) for `VERLIUM_TEST_ORACLE_PORT` and `VERLIUM_TEST_ORACLE_PASSWORD`. Keep this separate from staging and production.
+- From `app`, run `flutter pub get`, `dart analyze lib test tool` and `flutter test`. The standard run has 139 tests plus one optional screenshot. To exercise it, point `VERLIUM_RENDER` at a saved Markdown answer and run `flutter test test/render_answer_test.dart --update-goldens`. Inspect the result under `test/shots/`. The local run used a synthetic geometry lesson.
 - Conversation behavior lives in `server/verlium/conversation.py`, `rag.py` and `routers/chat.py`. Study endpoints and import/export are in `routers/study.py`, `export.py`, `school.py` and `companion.py`.
-- In `app/lib`, see `widgets/study_desk.dart`, `state/study.dart`, `state/notebook_store.dart` and the new Study, Practice, Library, PDF and Companion screens. Regression coverage lives in `app/test/study_v3_test.dart` and `server/tests/test_study_v3.py`.
+- In `app/lib`, see `widgets/study_desk.dart`, `state/study.dart`, `state/notebook_store.dart`, `state/companion.dart` and the Study, Practice, Library, PDF and Companion screens. Start with [notebook follow-ups](../app/test/notebook_followup_test.dart), [lesson continuation](../app/test/lesson_flow_test.dart), [provider streaming](../server/tests/test_tutor_transport.py) and the [Oracle rehearsal](../server/integration/test_oracle_rollout.py).
