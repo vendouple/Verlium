@@ -1,0 +1,135 @@
+"""Opt-in 2.1 → 3.0 rehearsal on a disposable Oracle Free container.
+
+Only VERLIUM_CI in an empty local FREEPDB1 is accepted. This never bootstraps
+users or starts the production lifespan, timers, external models or webhooks.
+"""
+import os
+import secrets
+from pathlib import Path
+
+import httpx
+import oracledb
+import pytest
+
+from verlium import db, ingest, migrate
+from verlium.config import get_settings
+from verlium.main import app
+
+
+def upgrade():
+    statements = migrate.statements(Path(migrate.__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+    # Verlium 2.1.0 ends immediately before the first study_records statement.
+    first_new = next(i for i, sql in enumerate(statements) if sql.startswith("CREATE TABLE study_records "))
+    with oracledb.connect(**db.connect_params()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT USER, SYS_CONTEXT('USERENV', 'CON_NAME'), (SELECT COUNT(*) FROM user_tables) FROM dual")
+        if cur.fetchone() != ("VERLIUM_CI", "FREEPDB1", 0):
+            pytest.fail("Use an empty disposable VERLIUM_CI schema in FREEPDB1")
+        migrate.run(conn, statements[:first_new])
+        cur.execute("INSERT INTO notebooks (id, title) VALUES ('legacy', 'Existing notebook')")
+        conn.commit()
+        migrate.run(conn, statements)
+        migrate.run(conn, statements)
+        cur.execute("""SELECT COUNT(*) FROM user_tab_columns
+                       WHERE (table_name, column_name) IN (('NOTEBOOKS','TRASHED_AT'), ('CALENDAR_FEEDS','AUTH_ENC'),
+                                                          ('STUDY_RECORDS','PAYLOAD'))""")
+        assert cur.fetchone() == (3,)
+
+
+@pytest.mark.skipif(not os.getenv("VERLIUM_TEST_ORACLE_PORT"), reason="Requires a disposable Oracle Free container")
+async def test_oracle_rollout(monkeypatch, tmp_path):
+    port = int(os.environ["VERLIUM_TEST_ORACLE_PORT"])
+    settings = get_settings()
+    assert db._pool is None
+    for key, value in dict(db_dsn=f"127.0.0.1:{port}/FREEPDB1", db_user="VERLIUM_CI",
+                           db_password=os.environ["VERLIUM_TEST_ORACLE_PASSWORD"], db_wallet_dir="",
+                           data_dir=tmp_path, ntfy_url="", api_token=secrets.token_urlsafe()).items():
+        monkeypatch.setattr(settings, key, value)
+    upgrade()
+    await db.open_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            health = (await client.get("/health")).raise_for_status().json()
+            assert health["ok"] and health["service"] == "verlium"
+            assert (await client.get("/api/study/lessons")).status_code == 401
+            client.headers.update({"Authorization": f"Bearer {settings.api_token}", "X-Verlium-App": "3.0.0"})
+
+            async def api(method, path, status=200, **kwargs):
+                response = await client.request(method, "/api" + path, **kwargs)
+                assert response.status_code == status, f"{method} {path}: {response.text[:1000]}"
+                return response.json()
+
+            await check_notebook(api)
+            await check_reminders(api)
+    finally:
+        await db.close_pool()
+
+
+async def check_notebook(api):
+    old = {"X-Verlium-App": "2.1.0"}
+    assert (await api("GET", "/notebooks/legacy", headers=old))["title"] == "Existing notebook"
+    nid = (await api("POST", "/notebooks", json={"title": "Geography"}))["id"]
+    notebook = f"/notebooks/{nid}"
+    tid = (await api("POST", notebook + "/threads", headers=old))["id"]
+    aid = db.new_id()
+    await db.execute("""INSERT INTO chat_messages (id, thread_id, notebook_id, role, content, actions)
+                        VALUES (:i, :t, :n, 'assistant', 'Rivers erode rock.', :a)""",
+                     {"i": aid, "t": tid, "n": nid, "a": [{"kind": "save"}]})
+    messages = f"/threads/{tid}/messages"
+    assert (await api("GET", messages, headers=old))[0]["actions"] == []
+    assert (await api("GET", messages))[0]["actions"] == [{"kind": "save"}]
+
+    source = await api("POST", notebook + "/sources/text", json={"text": "Glaciation left a moraine. " * 200})
+    await ingest.ingest_source(source["id"])
+    assert (await api("GET", notebook + "/sources"))[0]["status"] == "ready"
+    assert (await api("GET", "/study/search?q=moraine"))[0]["id"] == source["id"]
+
+    lesson, aside = db.new_id(), db.new_id()
+    review = dict(id=db.new_id(), notebook_id=nid, kind="attempt",
+                  payload=dict(topic="Geography", question="What remains?", answer="A moraine.",
+                               correct=False, percent=60, at="2026-01-01T00:00:00Z"))
+    discussion = dict(id=aside, notebook_id=nid, parent_id=tid, kind="subchat",
+                      payload=dict(id=aside, thread_id=tid, answer_id=aid, messages=[
+                          dict(id="q", role="user", content="Why?", summary="erode rock"),
+                          dict(id="a", role="assistant", content="Abrasion.")]))
+    for row in (review, review, discussion,
+                dict(id=lesson, notebook_id=nid, kind="lesson", payload={"title": "Rivers", "chat": []}),
+                dict(id=db.new_id(), notebook_id=nid, parent_id=f"{lesson}:0", kind="followup",
+                     payload={"quote": "rock", "passage": "Rivers erode rock.", "turns": []})):
+        assert (await api("POST", "/study/records", json=row))["id"] == row["id"]
+
+    async def records(kind, course=nid):
+        return await api("GET", "/study/records", params={"notebook_id": course, "kind": kind})
+
+    assert len(await records("attempt")) == 1
+    assert (await records("subchat"))[0]["payload"] == discussion["payload"]
+    assert (await api("GET", "/study/lessons?latest=true"))[0]["title"] == "Rivers"
+    snapshot = await api("GET", f"/study/snapshot/{nid}")
+    copy = (await api("POST", "/study/import", json=snapshot))["id"]
+    assert copy != nid
+    restored_lesson, = await records("lesson", copy)
+    assert (await records("followup", copy))[0]["parent_id"] == restored_lesson["id"] + ":0"
+    restored, = await records("subchat", copy)
+    assert restored["payload"]["id"] == restored["id"] != aside
+    assert restored["parent_id"] == restored["payload"]["thread_id"] != tid
+    assert restored["payload"]["answer_id"] == (await api("GET", f"/threads/{restored['parent_id']}/messages"))[0]["id"]
+    job, = await db.fetch_all("SELECT ref_id FROM jobs WHERE kind='ingest' AND notebook_id=:n", {"n": copy})
+    assert job["ref_id"] != source["id"]
+    await ingest.ingest_source(job["ref_id"])
+    assert {r["notebook_id"] for r in await api("GET", "/study/search?q=moraine")} == {nid, copy}
+
+    await api("DELETE", notebook)
+    assert not await records("attempt") and (await api("GET", "/study/trash"))[0]["id"] == nid
+    await api("GET", f"/study/lessons/{lesson}", status=404)
+    await api("POST", f"/study/restore/{nid}")
+    assert (await records("attempt"))[0]["payload"]["percent"] == 60
+    await api("DELETE", f"/study/records/{aside}")
+    await api("POST", "/study/records", status=409, json=discussion)
+    assert not await records("subchat") and len(await records("subchat", copy)) == 1
+
+
+async def check_reminders(api):
+    item = await api("POST", "/planner/items", json={"title": "Review", "remind_at": "2020-01-01T08:00:00Z"})
+    await api("POST", "/planner/items", json={"title": "Later", "remind_at": "2099-01-01T08:00:00Z"})
+    assert [r["id"] for r in await api("GET", "/planner/reminders")] == [item["id"]]
+    await api("POST", f"/planner/items/{item['id']}/reminded")
+    assert not await api("GET", "/planner/reminders")
