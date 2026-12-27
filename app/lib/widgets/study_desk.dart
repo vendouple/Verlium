@@ -241,6 +241,12 @@ class StudyPassage extends StatefulWidget {
 class _PassageState extends State<StudyPassage> {
   String selected = '';
   @override
+  void didUpdateWidget(StudyPassage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.id != oldWidget.id || !widget.enabled) selected = '';
+  }
+
+  @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return RichContent(data: widget.text);
     context.dependOnInheritedWidgetOfExactType<_ThreadScope>();
@@ -250,6 +256,7 @@ class _PassageState extends State<StudyPassage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SelectionArea(
+          key: ValueKey(widget.id),
           onSelectionChanged: (v) {
             final next = v?.plainText.trim() ?? '';
             if (mounted && next != selected) setState(() => selected = next);
@@ -272,7 +279,7 @@ class _PassageState extends State<StudyPassage> {
               ],
             );
           },
-          child: RichContent(data: widget.text),
+          child: PassageSelection(child: RichContent(data: widget.text)),
         ),
         Wrap(
           spacing: 6,

@@ -82,7 +82,9 @@ Future<void> _selectPassage(WidgetTester t) async {
   await t.pumpAndSettle();
   await t.tap(find.byType(AskChip));
   await t.pumpAndSettle();
-  expect(t.widget<SubChatView>(_pane).sub.quote.length, greaterThan(100));
+  final quote = t.widget<SubChatView>(_pane).sub.quote;
+  expect(quote.length, greaterThan(100));
+  expect(quote, contains('buyers.\nThe'));
 }
 
 void main() {

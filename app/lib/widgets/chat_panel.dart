@@ -801,7 +801,9 @@ class _ChatPanelState extends State<ChatPanel> {
                     onPointerCancel: (_) => _holdUp(),
                     child: RepaintBoundary(
                       key: _keyFor(_answerKeys, m.id),
-                      child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+                      child: PassageSelection(
+                        child: RichContent(data: m.content, citations: m.citations, onCitation: _openCitation),
+                      ),
                     ),
                   ),
                 ),

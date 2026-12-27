@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../api/models.dart';
@@ -132,6 +133,52 @@ List<Segment> _mergeText(List<Segment> segs) {
     }
   }
   return out;
+}
+
+/// Flutter concatenates selected fragments without separators, even across
+/// Markdown paragraphs. Keep visual block boundaries in copied and quoted text.
+class PassageSelection extends StatefulWidget {
+  final Widget child;
+  const PassageSelection({super.key, required this.child});
+
+  @override
+  State<PassageSelection> createState() => _PassageSelectionState();
+}
+
+class _PassageSelectionState extends State<PassageSelection> {
+  final _delegate = _ParagraphDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionContainer(delegate: _delegate, child: widget.child);
+}
+
+class _ParagraphDelegate extends StaticSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final text = StringBuffer();
+    double? bottom;
+    for (final child in selectables) {
+      final piece = child.getSelectedContent()?.plainText;
+      if (piece == null || piece.isEmpty) continue;
+      final rects = child.value.selectionRects;
+      if (rects.isNotEmpty) {
+        final transform = getTransformFrom(child);
+        // Inline fragments (such as text around a citation) can share a line.
+        if (bottom != null && MatrixUtils.transformRect(transform, rects.first).top >= bottom) {
+          text.writeln();
+        }
+        bottom = MatrixUtils.transformRect(transform, rects.last).bottom;
+      }
+      text.write(piece);
+    }
+    return text.isEmpty ? null : SelectedContent(plainText: text.toString());
+  }
 }
 
 /// Assistant message body: markdown + LaTeX + charts + interactive widgets.
