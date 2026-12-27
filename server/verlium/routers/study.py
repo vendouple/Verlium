@@ -67,10 +67,71 @@ async def lesson(rid: str):
     return row
 
 
+_SAVE_RECORD = """
+    MERGE INTO study_records r USING (SELECT :id id FROM dual) x ON (r.id=x.id)
+    WHEN MATCHED THEN UPDATE SET r.payload=:payload,r.updated_at=SYSTIMESTAMP
+      WHERE r.deleted=0 AND r.kind=:kind AND NVL(r.notebook_id,'-')=NVL(:notebook_id,'-')
+        AND NVL(r.parent_id,'-')=NVL(:parent_id,'-')
+    WHEN NOT MATCHED THEN INSERT (id,kind,notebook_id,parent_id,payload)
+      VALUES (:id,:kind,:notebook_id,:parent_id,:payload)
+"""
+
+
+def _check_size(payload: dict):
+    if len(json.dumps(payload, ensure_ascii=False).encode()) > 4_000_000:
+        raise HTTPException(413, "Record is too large")
+
+
+def _merge_discussion(saved: dict, incoming: dict) -> dict:
+    """Messages are append-only. Preserve server order and any independent offline exchange."""
+    if saved and saved.get("answer_id") != incoming["answer_id"]:
+        raise HTTPException(409, "Discussion belongs to a different answer")
+    seen = set()
+    messages = []
+    for payload in (saved, incoming):
+        turns = payload.get("messages", [])
+        if not isinstance(turns, list):
+            raise HTTPException(422, "Invalid discussion messages")
+        for turn in turns:
+            if (not isinstance(turn, dict) or not isinstance(turn.get("id"), str) or not turn["id"]
+                    or turn.get("role") not in ("user", "assistant") or not isinstance(turn.get("content"), str)):
+                raise HTTPException(422, "Invalid discussion message")
+            if turn["id"] not in seen:
+                messages.append(turn)
+                seen.add(turn["id"])
+    result = {**(saved or incoming), "messages": messages}
+    result.pop("draft", None)
+    _check_size(result)
+    return result
+
+
+async def _save_on_answer(body: Record) -> int:
+    # Lock the parent even on the first save, when there is no discussion row
+    # yet. This serializes devices appending to the same conversation.
+    async with db.pool().acquire() as conn:
+        with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id FROM chat_messages WHERE thread_id=:t AND notebook_id=:nb AND id=:a "
+                "AND role='assistant' AND deleted=0 FOR UPDATE",
+                {"t": body.parent_id, "nb": body.notebook_id, "a": body.payload["answer_id"]})
+            if not await cur.fetchone():
+                raise HTTPException(409, "The parent answer was removed")
+            values = body.model_dump()
+            if body.kind == "subchat":
+                await cur.execute("SELECT payload FROM study_records WHERE id=:id AND kind='subchat' "
+                                  "AND notebook_id=:nb AND parent_id=:t AND deleted=0 FOR UPDATE",
+                                  {"id": body.id, "nb": body.notebook_id, "t": body.parent_id})
+                row = await cur.fetchone()
+                values["payload"] = _merge_discussion(db.plain(row[0]) if row else {}, body.payload)
+            await cur.execute(_SAVE_RECORD, db._bind(cur, values))
+            changed = cur.rowcount
+        await conn.commit()
+    return changed
+
+
 @router.post("/records")
 async def save_record(body: Record):
-    if len(json.dumps(body.payload, ensure_ascii=False).encode()) > 4_000_000:
-        raise HTTPException(413, "Record is too large")
+    _check_size(body.payload)
     if body.id == "companion":
         if body.kind != "settings" or body.notebook_id:
             raise HTTPException(422, "Reserved preference id")
@@ -95,21 +156,11 @@ async def save_record(body: Record):
             raise HTTPException(422, "The discussion must belong to its saved thread")
     if body.notebook_id:
         await get_or_404(body.notebook_id)
-    if body.kind in ("bookmark", "subchat"):
-        if not await db.fetch_one(
-                "SELECT id FROM chat_messages WHERE thread_id=:t AND notebook_id=:nb AND id=:a "
-                "AND role='assistant' AND deleted=0",
-                {"t": body.parent_id, "nb": body.notebook_id, "a": answer_id}):
-            raise HTTPException(409, "The parent answer was removed")
     # Replaying offline attempts is idempotent. Deleted rows remain tombstones.
-    changed = await db.execute("""
-        MERGE INTO study_records r USING (SELECT :id id FROM dual) x ON (r.id=x.id)
-        WHEN MATCHED THEN UPDATE SET r.payload=:payload,r.updated_at=SYSTIMESTAMP
-          WHERE r.deleted=0 AND r.kind=:kind AND NVL(r.notebook_id,'-')=NVL(:notebook_id,'-')
-            AND NVL(r.parent_id,'-')=NVL(:parent_id,'-')
-        WHEN NOT MATCHED THEN INSERT (id,kind,notebook_id,parent_id,payload)
-          VALUES (:id,:kind,:notebook_id,:parent_id,:payload)
-    """, body.model_dump())
+    if body.kind in ("bookmark", "subchat"):
+        changed = await _save_on_answer(body)
+    else:
+        changed = await db.execute(_SAVE_RECORD, body.model_dump())
     if not changed:
         raise HTTPException(409, "Record was deleted or belongs to another course")
     return {"id": body.id}

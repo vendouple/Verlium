@@ -14,7 +14,7 @@ The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94f
 
 | Area | Checks |
 | --- | --- |
-| Notebook Chat | Select a long passage across paragraphs with both sidebars open at 1,280 and 1,600 logical pixels. Expand, resize and close the discussion. Check the reading position, both drafts and the cursor. Test touch selection and Back at 390 pixels. Only sent exchanges sync. |
+| Notebook Chat | Select a long passage across paragraphs with both sidebars open at 1,280 and 1,600 logical pixels. Expand, resize and close the discussion. Check the reading position, both drafts and the cursor. Test touch selection and Back at 390 pixels. Continue the same discussion on two devices, reconnect and verify that each sent message appears once. Drafts stay on the device. |
 | Study | Resume a 53-question lesson, retain the opening example and latest context, and continue an interrupted answer in place without sending the next draft. Exercise a simulated OpenAI-compatible stream with output limits, delayed cleanup and dropped connections. |
 | Practice and Review | Keep timed coaching locked until submission, retry failed grading and report saves, preserve question labels and replay offline attempts on reconnect. Pending reviews and notebook discussions are scoped to the server URL. |
 | Library | Restore linked notes, tags, discussions and bookmarks into a separate copy. Download a quiz, miss a question offline, retry it and sync both results once. Trash hides notebook contents and pauses queued jobs until restoration. Earlier deletions stay deleted. |
@@ -33,8 +33,8 @@ The Flutter app and FastAPI server are both at 3.0.0 on `dev`. The base was `94f
 
 ## Local verification and code map
 
-- From `server`, run `python -m pip install -e ".[dev]"` followed by `python -m pytest -q`. The local suite passed 137 tests with user warnings treated as errors.
+- From `server`, run `python -m pip install -e ".[dev]"` followed by `python -m pytest -q`. The local suite passed 138 tests with user warnings treated as errors.
 - The separate `python -m pytest -q integration` rehearsal requires an empty, disposable `VERLIUM_CI` schema with Oracle Text access on local `FREEPDB1`. See the `oracle` job in [tests.yml](../.github/workflows/tests.yml) for `VERLIUM_TEST_ORACLE_PORT` and `VERLIUM_TEST_ORACLE_PASSWORD`. Keep this separate from staging and production.
-- From `app`, run `flutter pub get`, `dart analyze lib test tool` and `flutter test`. The standard run has 144 tests plus one optional screenshot. To exercise it, point `VERLIUM_RENDER` at a saved Markdown answer and run `flutter test test/render_answer_test.dart --update-goldens`. Inspect the result under `test/shots/`. The local run used a synthetic geometry lesson.
+- From `app`, run `flutter pub get`, `dart analyze lib test tool` and `flutter test`. The standard run has 145 tests plus one optional screenshot. To exercise it, point `VERLIUM_RENDER` at a saved Markdown answer and run `flutter test test/render_answer_test.dart --update-goldens`. Inspect the result under `test/shots/`. The local run used a synthetic geometry lesson.
 - Conversation behavior lives in `server/verlium/conversation.py`, `rag.py` and `routers/chat.py`. Study endpoints and import/export are in `routers/study.py`, `export.py`, `school.py` and `companion.py`.
 - In `app/lib`, see `widgets/study_desk.dart`, `state/study.dart`, `state/notebook_store.dart`, `state/companion.dart` and the Study, Practice, Library, PDF and Companion screens. Start with [notebook follow-ups](../app/test/notebook_followup_test.dart), [lesson continuation](../app/test/lesson_flow_test.dart), [provider streaming](../server/tests/test_tutor_transport.py) and the [Oracle rehearsal](../server/integration/test_oracle_rollout.py).

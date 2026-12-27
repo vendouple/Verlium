@@ -600,10 +600,21 @@ class NotebookStore extends ChangeNotifier {
         final sub = read(r['payload']);
         if (sub == null || sub.id != r['id'] || sub.threadId != r['parent_id']) continue;
         final local = saved[sub.id];
-        if (local == null || local.messages.length <= sub.messages.length) {
-          saved[sub.id] = sub;
-          await prefs.setBool('$_subChatsKey:synced:${sub.id}', true);
+        final key = '$_subChatsKey:synced:${sub.id}';
+        var pending = false;
+        if (local != null && local.threadId == sub.threadId && local.answerId == sub.answerId) {
+          // Two devices can each add an exchange while one is offline. Keep the
+          // server's order, followed by the messages it hasn't acknowledged.
+          final known = sub.messages.map((m) => m.id).toSet();
+          for (final message in local.messages) {
+            if (known.add(message.id)) {
+              sub.messages.add(message);
+              pending = true;
+            }
+          }
         }
+        saved[sub.id] = sub;
+        await prefs.setBool(key, !pending);
       }
     } catch (_) {
       // Offline or on a pre-3.0 server, keep the last local copy.

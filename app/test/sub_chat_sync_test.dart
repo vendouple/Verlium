@@ -143,6 +143,31 @@ void main() {
     expect((await _load()).subChats, isEmpty);
   });
 
+  test('An offline exchange survives another device adding the same number of messages', () async {
+    final store = await _load();
+    final sub = store.startSubChat(store.messages.last);
+    _exchange(sub);
+    await store.saveSubChats(sub);
+    server.online = false;
+    sub.messages.addAll([
+      ChatMessage(id: 'phone-q', role: 'user', content: 'What about tea?'),
+      ChatMessage(id: 'phone-a', role: 'assistant', content: 'Tea was taxed.'),
+    ]);
+    await store.saveSubChats(sub);
+    (server.records[sub.id]!['payload']['messages'] as List).addAll([
+      {'id': 'desktop-q', 'role': 'user', 'content': 'And coffee?'},
+      {'id': 'desktop-a', 'role': 'assistant', 'content': 'Coffee was exempt.'},
+    ]);
+    server.online = true;
+    final merged = (await _load()).subChats.single;
+    const ids = ['q', 'r', 'desktop-q', 'desktop-a', 'phone-q', 'phone-a'];
+    expect(merged.messages.map((m) => m.id), ids);
+    await Future<void>.delayed(Duration.zero);
+    expect((server.records[sub.id]!['payload']['messages'] as List).map((m) => m['id']), ids);
+    SharedPreferences.setMockInitialValues({});
+    expect((await _load()).subChats.single.messages.map((m) => m.id), ids);
+  });
+
   test('Offline deletes survive a restart and cannot reappear from the server', () async {
     final store = await _load();
     final sub = store.startSubChat(store.messages.last);

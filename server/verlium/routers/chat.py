@@ -139,13 +139,24 @@ async def rename_thread(tid: str, body: ThreadPatch):
     return {"ok": True}
 
 
+async def _delete_history(target: str, *, whole_notebook: bool):
+    # Take the same locks in the same order as a discussion save. A device
+    # retrying an offline POST must not leave a child behind a deleted answer.
+    message, record, thread = (("notebook_id",) * 3 if whole_notebook else ("thread_id", "parent_id", "id"))
+    params = {"id": target}
+    async with db.pool().acquire() as conn:
+        with conn.cursor() as cur:
+            await cur.execute(f"UPDATE chat_messages SET deleted=1 WHERE {message}=:id AND deleted=0", params)
+            await cur.execute(f"DELETE FROM study_records WHERE {record}=:id AND kind IN ('subchat','bookmark')", params)
+            await cur.execute(f"UPDATE chat_threads SET deleted=1 WHERE {thread}=:id AND deleted=0", params)
+        await conn.commit()
+
+
 @router.delete("/threads/{tid}")
 async def delete_thread(tid: str):
     if not await db.fetch_one(f"SELECT id FROM chat_threads WHERE id=:id AND {db.IN_ACTIVE_NOTEBOOK}", {"id": tid}):
         raise HTTPException(404, "Thread not found")
-    await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND parent_id=:id", {"id": tid})
-    await db.execute("UPDATE chat_messages SET deleted=1 WHERE thread_id=:id", {"id": tid})
-    await db.execute("UPDATE chat_threads SET deleted=1 WHERE id=:id", {"id": tid})
+    await _delete_history(tid, whole_notebook=False)
     return {"ok": True}
 
 
@@ -186,9 +197,7 @@ async def branch_thread(tid: str, body: BranchIn):
 @router.delete("/notebooks/{nid}/chat")
 async def clear_history(nid: str):
     await get_or_404(nid)
-    await db.execute("DELETE FROM study_records WHERE kind IN ('subchat','bookmark') AND notebook_id=:id", {"id": nid})
-    await db.execute("UPDATE chat_messages SET deleted=1 WHERE notebook_id=:id", {"id": nid})
-    await db.execute("UPDATE chat_threads SET deleted=1 WHERE notebook_id=:id", {"id": nid})
+    await _delete_history(nid, whole_notebook=True)
     return {"ok": True}
 
 

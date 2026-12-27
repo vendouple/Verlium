@@ -3,7 +3,7 @@
 ## 3.0.0
 
 - Chat and Study adapt to the current question across subjects. Open a separate discussion about a passage, resume conversations, compare replies, bookmark answers and export a chat.
-- Keep your reading position and unsent draft when switching discussion views. Continue a cut-off Study answer in place. Sent notebook discussions sync across devices.
+- Keep your reading position and unsent draft when switching discussion views. Continue a cut-off Study answer in place. When two devices add replies to the same notebook discussion, both exchanges survive reconnection.
 - Study adds reviews, a mistake history, topic progress, adaptive problem sets, worksheet imports and timed exams with partial credit and staged explanations.
 - Library adds search, source tags, linked notes, PDF highlights, offline copies, text backups, notebook Trash and usage estimates.
 - Planner adds recurring copies, snoozing, optional briefings and rescheduling. Desktop and Android add quick capture. School imports depend on authorized access.

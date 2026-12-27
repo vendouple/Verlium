@@ -3,6 +3,7 @@
 Only VERLIUM_CI in an empty local FREEPDB1 is accepted. This never bootstraps
 users or starts the production lifespan, timers, external models or webhooks.
 """
+import asyncio
 import os
 import secrets
 from pathlib import Path
@@ -100,7 +101,7 @@ async def check_notebook(api):
                       payload=dict(id=aside, thread_id=tid, answer_id=aid, messages=[
                           dict(id="q", role="user", content="Why?", summary="erode rock"),
                           dict(id="a", role="assistant", content="Abrasion.")]))
-    for row in (review, review, discussion,
+    for row in (review, review,
                 dict(id=lesson, notebook_id=nid, kind="lesson", payload={"title": "Rivers", "chat": []}),
                 dict(id=db.new_id(), notebook_id=nid, parent_id=f"{lesson}:0", kind="followup",
                      payload={"quote": "rock", "passage": "Rivers erode rock.", "turns": []})):
@@ -110,7 +111,26 @@ async def check_notebook(api):
         return await api("GET", "/study/records", params={"notebook_id": course, "kind": kind})
 
     assert len(await records("attempt")) == 1
+    # Simultaneous first writes must work before there is a discussion row to lock.
+    await asyncio.gather(*(api("POST", "/study/records", json=discussion) for _ in range(2)))
     assert (await records("subchat"))[0]["payload"] == discussion["payload"]
+
+    # Two devices resume the same transcript. No exchange may be overwritten or
+    # counted twice, regardless of which request gets the row lock first.
+    def continued(device):
+        payload = discussion["payload"]
+        messages = [*payload["messages"], dict(id=device + "-q", role="user", content="Another example?"),
+                    dict(id=device + "-a", role="assistant", content="A canyon.")]
+        return {**discussion, "payload": {**payload, "messages": messages}}
+
+    await asyncio.gather(*(api("POST", "/study/records", json=continued(device))
+                           for device in ("phone", "desktop")))
+    await api("POST", "/study/records", json=continued("phone"))
+    await api("POST", "/study/records", json=discussion)
+    merged, = await records("subchat")
+    ids = [m["id"] for m in merged["payload"]["messages"]]
+    assert ids[:2] == ["q", "a"] and ids[2:] in (["phone-q", "phone-a", "desktop-q", "desktop-a"],
+                                                ["desktop-q", "desktop-a", "phone-q", "phone-a"])
     assert (await api("GET", "/study/lessons?latest=true"))[0]["title"] == "Rivers"
     snapshot = await api("GET", f"/study/snapshot/{nid}")
     copy = (await api("POST", "/study/import", json=snapshot))["id"]
@@ -118,6 +138,7 @@ async def check_notebook(api):
     restored_lesson, = await records("lesson", copy)
     assert (await records("followup", copy))[0]["parent_id"] == restored_lesson["id"] + ":0"
     restored, = await records("subchat", copy)
+    assert [m["id"] for m in restored["payload"]["messages"]] == ids
     assert restored["payload"]["id"] == restored["id"] != aside
     assert restored["parent_id"] == restored["payload"]["thread_id"] != tid
     assert restored["payload"]["answer_id"] == (await api("GET", f"/threads/{restored['parent_id']}/messages"))[0]["id"]
@@ -175,6 +196,17 @@ async def check_notebook(api):
     await api("DELETE", f"/study/records/{aside}")
     await api("POST", "/study/records", status=409, json=discussion)
     assert not await records("subchat") and len(await records("subchat", copy)) == 1
+
+    bookmark = dict(id=db.new_id(), kind="bookmark", notebook_id=nid, parent_id=tid,
+                    payload={"answer_id": aid, "title": "Erosion"})
+    await api("POST", "/study/records", json=bookmark)
+    await api("DELETE", f"/threads/{restored['parent_id']}")
+    assert not await records("subchat", copy) and len(await records("bookmark")) == 1
+    await api("POST", "/study/records", status=409, json={k: restored[k] for k in discussion})
+    await api("DELETE", notebook + "/chat")
+    assert not await records("bookmark") and await api("GET", messages) == []
+    await api("POST", "/study/records", status=409, json=bookmark)
+    assert len(await records("attempt")) == 1
 
 
 async def check_pdf(api):

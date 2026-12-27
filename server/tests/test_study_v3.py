@@ -2,7 +2,7 @@
 import io
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
 
@@ -75,24 +75,50 @@ async def test_records_reject_private_and_invalid_data(monkeypatch):
 
 async def test_subchat_must_match_a_saved_answer_in_the_same_thread(monkeypatch):
     monkeypatch.setattr(study, "get_or_404", AsyncMock())
-    execute = AsyncMock(return_value=1)
-    parent = AsyncMock(return_value={"id": "answer"})
-    monkeypatch.setattr(db, "fetch_one", parent)
-    monkeypatch.setattr(db, "execute", execute)
+    pool = MagicMock()
+    conn = MagicMock(commit=AsyncMock())
+    pool.acquire.return_value.__aenter__.return_value = conn
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.execute = AsyncMock()
+    cur.fetchone = AsyncMock(side_effect=[("answer",), None, None])
+    cur.rowcount = 1
+    monkeypatch.setattr(db, "pool", lambda: pool)
     record = study.Record(id="side", kind="subchat", notebook_id="nb", parent_id="thread",
                           payload={"id": "side", "thread_id": "thread", "answer_id": "answer"})
     for fields in [{"id": "other"}, {"thread_id": None}, {"thread_id": "wrong"}, {"answer_id": []}]:
         with pytest.raises(HTTPException) as exc:
             await study.save_record(record.model_copy(update={"payload": {**record.payload, **fields}}))
         assert exc.value.status_code == 422
-    parent.assert_not_awaited()
+    cur.execute.assert_not_awaited()
     assert await study.save_record(record) == {"id": "side"}
-    assert parent.call_args.args[1] == {"t": "thread", "nb": "nb", "a": "answer"}
-    parent.return_value = None
+    sql, params = cur.execute.await_args_list[0].args
+    assert "FOR UPDATE" in sql and "role='assistant'" in sql
+    assert params == {"t": "thread", "nb": "nb", "a": "answer"}
     with pytest.raises(HTTPException) as exc:
         await study.save_record(record)
     assert exc.value.status_code == 409
-    execute.assert_awaited_once()
+    conn.commit.assert_awaited_once()
+
+
+def test_discussion_merges_sibling_exchanges_and_replays_without_losing_quotes():
+    original = dict(id="a", role="assistant", content="Much less.", summary="The original example")
+    saved = {"answer_id": "parent", "messages": [original, dict(id="b", role="user", content="How much?")]}
+    incoming = {"answer_id": "parent", "draft": "Unsent", "messages": [
+        {**original, "summary": None}, dict(id="c", role="user", content="And before?"),
+        dict(id="d", role="assistant", content="About half."),
+    ]}
+    merged = study._merge_discussion(saved, incoming)
+    assert "draft" not in study._merge_discussion({}, incoming)
+    assert [m["id"] for m in merged["messages"]] == ["a", "b", "c", "d"]
+    assert merged["messages"][0] == original
+    assert study._merge_discussion(merged, incoming) == merged
+    assert study._merge_discussion(merged, saved) == merged
+    with pytest.raises(HTTPException) as exc:
+        study._merge_discussion(saved, {**incoming, "answer_id": "different"})
+    assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as exc:
+        study._merge_discussion(saved, {**incoming, "messages": [{"id": "broken"}]})
+    assert exc.value.status_code == 422
 
 
 def test_quiet_window_and_schedule_avoid_collisions():
